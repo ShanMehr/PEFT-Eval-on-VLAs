@@ -1,0 +1,3 @@
+[submodule "LoRA-SP"]
+	path = LoRA-SP
+	url = git@github.com:ShanMehr/LoRA-SP.git

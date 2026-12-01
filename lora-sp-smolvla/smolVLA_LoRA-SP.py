@@ -13,7 +13,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 
-lora_sp_root = Path("Lora-SP")
+lora_sp_root = Path("lora-sp")
 if str(lora_sp_root) not in sys.path:
     sys.path.insert(0, str(lora_sp_root))
 

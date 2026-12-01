@@ -1,0 +1,140 @@
+import inspect
+import types
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Literal
+
+import torch
+import torch.nn.functional as F
+from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
+from lerobot.policies.factory import make_pre_post_processors
+from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+from torch import Tensor, nn
+from torch.utils.data import DataLoader
+
+DEVICE = torch.device(
+    "cuda"
+    if torch.cuda.is_available()
+    else "mps"
+    if torch.backends.mps.is_available()
+    else "cpu"
+)
+
+
+class PhaseLoRARouting:
+    """
+        Broadcasts route_pe, to all PERoutedLoRALinear layers without altering transformer forward().
+        route_pe is a (B=batch_size, 2) shared tensor of (P, E) routing coefficients in range [0, 1] that is propagated to action expert layers.
+        P: event phase progress in range [0.0=start, 1.0=end]
+        B: event phase indicator in range[0.0=inactive, 1.0=active]
+    """
+
+    enabled: bool = True
+    route_pe: Tensor | None = None
+
+    @classmethod
+    @contextmanager
+    def routing(cls, route_pe: Tensor | None):
+        prev = cls.route_pe
+        cls.route_pe = route_pe
+        try:
+            yield
+            # yield to context to await completion of other processses
+        finally:
+            cls.route_pe = prev
+
+
+"""
+Code Adapted from: PhaseLoRA: Control-Regime-Conditioned Low-Rank Adaptation for Continuous-Action Vision-Language-Action Policies
+Source: https://github.com/Grinffin/PhaseLoRA
+Directory: PhaseLoRA/src/openpi/models_pytorch/gemma_pytorch.py
+"""
+
+@dataclass
+class PhaseLoRAConfig:
+    rank: int = 16
+    alpha: float = 16.0
+    # TODO: consider only targetting attention
+    attn_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
+    mlp_targets: tuple[str, ...] = ("gate_proj", "up_proj", "down_proj")
+    # Embodiment adaptation and inference replanning
+    n_action_steps: int | None = 5
+    # Router settings
+
+    # Router parameters
+    action_dim: int = 7
+    gripper_indices: tuple[int, ...] = (6,)
+    router_hidden_dim: int = 128
+    history_steps: int = 6
+    chunk_prefix_steps: int = 5
+    router_dropout: float = 0.1
+    # Weak supervision settings
+    p_loss_weight: float = 0.2
+    e_loss_weight: float = 0.2
+    p_huber_delta: float = 0.1
+    gripper_change_thresh: float = 0.25
+    fine_motion_thresh: float = 0.05
+
+
+class PERoutedLoRALinear(nn.Module):
+    """Single-bank PhaseLoRA: DeltaW(P, E) = (B0 + P*B_p + E*B_e + P*E*B_pe) A."""
+    # TODO: Switch to Multibank PhaseLora, different Lora for different phases
+
+    def __init__(
+        self,
+        base_linear: nn.Linear,
+        rank: int,
+        alpha: float,
+    ):
+        super().__init__()
+        if rank <= 0:
+            raise ValueError(f"LoRA rank must be positive, got {rank}")
+
+        # The layer to be wrapped and adapted by PhaseLoRA
+        self.base_linear = base_linear
+        self.rank = rank
+        self.alpha = alpha
+        self.scaling = alpha / rank
+
+        for param in self.base_linear.parameters():
+            param.requires_grad = False
+
+        # Keep LoRA weights in float32 to prevent optimizer underflow when base weights are bfloat16
+        device = base_linear.weight.device
+        lora_dtype = torch.float32
+
+        """
+            Base Lora: W=BA
+
+            Four Matrices in Phase LoRA:
+            B0: Base LoRA matrix (B0) for all phases
+            BPp: LoRA matrix for phase P (BPp)
+            EBe: LoRA matrix for phase E (EBe)
+            PEBpe: LoRA matrix that depends on P and E (PEBpe)
+            PhaseLora= W=(B0+BPp+EBe+PEBpe)A
+
+        """
+
+        self.lora_a = nn.Linear(
+            base_linear.in_features, rank, bias=False, device=device, dtype=lora_dtype
+        )
+        self.lora_b_base = nn.Linear(
+            rank, base_linear.out_features, bias=False, device=device, dtype=lora_dtype
+        )
+        self.lora_b_p = nn.Linear(
+            rank, base_linear.out_features, bias=False, device=device, dtype=lora_dtype
+        )
+        self.lora_b_e = nn.Linear(
+            rank, base_linear.out_features, bias=False, device=device, dtype=lora_dtype
+        )
+        self.lora_b_pe = nn.Linear(
+            rank, base_linear.out_features, bias=False, device=device, dtype=lora_dtype
+        )
+
+        # Init the A and 4 lora B matrices
+        nn.init.normal_(self.lora_a.weight, mean=0.0, std=0.01)
+        nn.init.zeros_(self.lora_b_base.weight)
+        nn.init.zeros_(self.lora_b_p.weight)
+        nn.init.zeros_(self.lora_b_e.weight)
+        nn.init.zeros_(self.lora_b_pe.weight)

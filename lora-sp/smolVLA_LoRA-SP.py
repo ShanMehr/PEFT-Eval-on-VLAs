@@ -1,18 +1,17 @@
+import importlib.util
 import os
+import sys
+import types
 from pathlib import Path
+
 import torch
 import torch.distributed as dist
-from torch.nn.parallel import DistributedDataParallel as DDP
-from torch.utils.data import DataLoader
-from torch.utils.data.distributed import DistributedSampler
-
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.policies.factory import make_pre_post_processors
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
-
-import importlib.util
-import sys
-import types
+from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.utils.data import DataLoader
+from torch.utils.data.distributed import DistributedSampler
 
 lora_sp_root = Path("/home/jet/UCDavis/ECS_271/LoRA-SP")
 if str(lora_sp_root) not in sys.path:
@@ -44,6 +43,7 @@ RENAME_MAP = {
     "observation.images.image2": "observation.images.camera2",
 }
 
+
 def setup_distributed():
     if "LOCAL_RANK" in os.environ:
         dist.init_process_group(backend="nccl")
@@ -55,7 +55,12 @@ def setup_distributed():
     return device, 0, False
 
 
-def apply_lora_sp(model: torch.nn.Module, target_prefixes: tuple[str, ...], target_keywords: tuple[str, ...], msp_cfg: LoraMSPConfig):
+def apply_lora_sp(
+    model: torch.nn.Module,
+    target_prefixes: tuple[str, ...],
+    target_keywords: tuple[str, ...],
+    msp_cfg: LoraMSPConfig,
+):
     # Freeze all base weights first
     for param in model.parameters():
         param.requires_grad = False
@@ -63,23 +68,37 @@ def apply_lora_sp(model: torch.nn.Module, target_prefixes: tuple[str, ...], targ
     # Walk named modules and replace matching nn.Linear layers in selected submodules
     for name, module in list(model.named_modules()):
         if isinstance(module, torch.nn.Linear):
-            in_scope = (not target_prefixes or name.startswith(target_prefixes))
+            in_scope = not target_prefixes or name.startswith(target_prefixes)
             matches_layer = any(name.endswith(kw) for kw in target_keywords)
             if in_scope and matches_layer:
                 # print(f"[LoRA-SP] wrapped {name} ({module.in_features} -> {module.out_features})")
-                parent_name, attr_name = name.rsplit(".", 1) if "." in name else ("", name)
+                parent_name, attr_name = (
+                    name.rsplit(".", 1) if "." in name else ("", name)
+                )
                 parent = model.get_submodule(parent_name) if parent_name else model
-                wrapped = LoraMSPLinear(module, msp_cfg)  # verify exact constructor args in lora_msp.py
+                wrapped = LoraMSPLinear(
+                    module, msp_cfg
+                )  # verify exact constructor args in lora_msp.py
                 # module.update_router_weight_ema_flag = False
                 wrapped.update_router_weight_ema_flag = False
                 setattr(parent, attr_name, wrapped)
 
 
-def save_checkpoint(ckpt_dir: Path, step: int, policy: torch.nn.Module, optimizer: torch.optim.Optimizer, is_ddp: bool):
+def save_checkpoint(
+    ckpt_dir: Path,
+    step: int,
+    policy: torch.nn.Module,
+    optimizer: torch.optim.Optimizer,
+    is_ddp: bool,
+):
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     raw_policy = policy.module if is_ddp else policy
     # Save trainable adapter/router weights + optimizer state
-    trainable_state = {k: v.cpu() for k, v in raw_policy.state_dict().items() if k in {n for n, p in raw_policy.named_parameters() if p.requires_grad}}
+    trainable_state = {
+        k: v.cpu()
+        for k, v in raw_policy.state_dict().items()
+        if k in {n for n, p in raw_policy.named_parameters() if p.requires_grad}
+    }
     torch.save(
         {
             "step": step,
@@ -89,6 +108,7 @@ def save_checkpoint(ckpt_dir: Path, step: int, policy: torch.nn.Module, optimize
         ckpt_dir / f"checkpoint_step_{step}.pt",
     )
 
+
 def build_action_delta_timestamps(policy_cfg, fps: float) -> dict[str, list[float]]:
     chunk_size = getattr(policy_cfg, "chunk_size", None)
     if chunk_size is None:
@@ -96,7 +116,9 @@ def build_action_delta_timestamps(policy_cfg, fps: float) -> dict[str, list[floa
     return {"action": [step_idx / fps for step_idx in range(chunk_size)]}
 
 
-def _compute_merged_linear_weight_and_bias(msp_mod: torch.nn.Module) -> tuple[torch.Tensor, torch.Tensor | None]:
+def _compute_merged_linear_weight_and_bias(
+    msp_mod: torch.nn.Module,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
     """
     Build a static effective weight matrix (out_features, in_features) and optional bias
     from a LoraMSPLinear module so it can be stored in a standard torch.nn.Linear.
@@ -104,7 +126,11 @@ def _compute_merged_linear_weight_and_bias(msp_mod: torch.nn.Module) -> tuple[to
     Note: LoraMSPLinear routes dynamically per input token in forward(), so a static
     merge is an approximation of the effective linear map rather than input-dependent routing.
     """
-    base_weight = msp_mod.weight.detach().to(torch.float32) if hasattr(msp_mod, "weight") else msp_mod.base_layer.weight.detach().to(torch.float32)
+    base_weight = (
+        msp_mod.weight.detach().to(torch.float32)
+        if hasattr(msp_mod, "weight")
+        else msp_mod.base_layer.weight.detach().to(torch.float32)
+    )
     base_bias = None
     if hasattr(msp_mod, "bias") and msp_mod.bias is not None:
         base_bias = msp_mod.bias.detach().to(torch.float32)
@@ -119,8 +145,16 @@ def _compute_merged_linear_weight_and_bias(msp_mod: torch.nn.Module) -> tuple[to
     B = getattr(msp_mod, "B", getattr(msp_mod, "lora_B", None))
 
     if A is not None and B is not None:
-        A_t = A.weight.detach().to(torch.float32) if hasattr(A, "weight") else A.detach().to(torch.float32)
-        B_t = B.weight.detach().to(torch.float32) if hasattr(B, "weight") else B.detach().to(torch.float32)
+        A_t = (
+            A.weight.detach().to(torch.float32)
+            if hasattr(A, "weight")
+            else A.detach().to(torch.float32)
+        )
+        B_t = (
+            B.weight.detach().to(torch.float32)
+            if hasattr(B, "weight")
+            else B.detach().to(torch.float32)
+        )
 
         # Determine scaling if present (e.g., scaling, alpha / r, or lora_alpha / r)
         cfg = getattr(msp_mod, "cfg", None)
@@ -134,29 +168,48 @@ def _compute_merged_linear_weight_and_bias(msp_mod: torch.nn.Module) -> tuple[to
             scale = 1.0
 
         # Handle 2D (rank, in_features) / (out_features, rank) or 3D (bank, rank, in_features) tensors
-        if A_t.ndim == 2 and B_t.ndim == 2 and A_t.shape[1] == in_features and B_t.shape[0] == out_features:
+        if (
+            A_t.ndim == 2
+            and B_t.ndim == 2
+            and A_t.shape[1] == in_features
+            and B_t.shape[0] == out_features
+        ):
             delta_w = (B_t @ A_t) * float(scale)
             merged_weight = (base_weight + delta_w).to(base_weight.dtype)
-            return merged_weight, base_bias.to(base_weight.dtype) if base_bias is not None else None
+            return merged_weight, base_bias.to(
+                base_weight.dtype
+            ) if base_bias is not None else None
 
         if A_t.ndim == 3 and B_t.ndim == 3:
             # Bank/expert-structured A: (E, R, in_f), B: (E, out_f, R) or (out_f, E*R)
             # Average across bank/experts as a static fallback if shapes align.
-            if A_t.shape[-1] == in_features and B_t.shape[1] == out_features and A_t.shape[0] == B_t.shape[0]:
+            if (
+                A_t.shape[-1] == in_features
+                and B_t.shape[1] == out_features
+                and A_t.shape[0] == B_t.shape[0]
+            ):
                 per_expert_delta = torch.einsum("eor,eri->eoi", B_t, A_t) * float(scale)
                 delta_w = per_expert_delta.mean(dim=0)
                 merged_weight = (base_weight + delta_w).to(base_weight.dtype)
-                return merged_weight, base_bias.to(base_weight.dtype) if base_bias is not None else None
+                return merged_weight, base_bias.to(
+                    base_weight.dtype
+                ) if base_bias is not None else None
 
     # Fallback if adapter shapes differ: export base weights cleanly so save_pretrained still succeeds
-    return base_weight.to(msp_mod.weight.dtype if hasattr(msp_mod, "weight") else torch.float32), (
-        base_bias.to(msp_mod.weight.dtype if hasattr(msp_mod, "weight") else torch.float32)
+    return base_weight.to(
+        msp_mod.weight.dtype if hasattr(msp_mod, "weight") else torch.float32
+    ), (
+        base_bias.to(
+            msp_mod.weight.dtype if hasattr(msp_mod, "weight") else torch.float32
+        )
         if base_bias is not None
         else None
     )
 
 
-def export_merged_policy(raw_policy: torch.nn.Module, out_dir: Path, model_id: str = "lerobot/smolvla_base") -> None:
+def export_merged_policy(
+    raw_policy: torch.nn.Module, out_dir: Path, model_id: str = "lerobot/smolvla_base"
+) -> None:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -177,7 +230,9 @@ def export_merged_policy(raw_policy: torch.nn.Module, out_dir: Path, model_id: s
                     plain_linear.bias.copy_(merged_b)
 
             parent_name, attr_name = name.rsplit(".", 1) if "." in name else ("", name)
-            parent = raw_policy.get_submodule(parent_name) if parent_name else raw_policy
+            parent = (
+                raw_policy.get_submodule(parent_name) if parent_name else raw_policy
+            )
             setattr(parent, attr_name, plain_linear)
 
     if hasattr(raw_policy, "config"):
@@ -200,6 +255,7 @@ def export_merged_policy(raw_policy: torch.nn.Module, out_dir: Path, model_id: s
     if postprocessor is not None and hasattr(postprocessor, "save_pretrained"):
         postprocessor.save_pretrained(out_dir)
 
+
 def main():
     model_id = "lerobot/smolvla_base"
     dataset_id = "lerobot/libero"
@@ -217,7 +273,16 @@ def main():
     # Example: target specific SmolVLA submodule prefixes for your ablation
     # Inspect `for n, _ in policy.named_modules(): print(n)` once to confirm exact names
     target_prefixes = ()  # e.g. ("model.vlm_with_expert",) or ("model.vision_encoder",)
-    target_keywords = (".q_proj", ".k_proj", ".v_proj", ".o_proj", ".gate_proj", ".up_proj", ".down_proj", ".out_proj")
+    target_keywords = (
+        ".q_proj",
+        ".k_proj",
+        ".v_proj",
+        ".o_proj",
+        ".gate_proj",
+        ".up_proj",
+        ".down_proj",
+        ".out_proj",
+    )
     msp_cfg = LoraMSPConfig(
         r=16,
         alpha=32,
@@ -285,15 +350,37 @@ def main():
             # and add them scaled by your coefficients (e.g., 1e-2 * spec_loss + 1e-3 * lb_loss + 1e-2 * z_loss)
 
             raw_policy = policy.module if is_ddp else policy
-            msp_modules = [m for m in raw_policy.modules() if isinstance(m, LoraMSPLinear)]
+            msp_modules = [
+                m for m in raw_policy.modules() if isinstance(m, LoraMSPLinear)
+            ]
 
             spec_losses = [m.compute_spec_loss() for m in msp_modules]
-            bal_losses = [loss_t for m in msp_modules if (loss_t := m.compute_balance_loss()) is not None]
-            z_losses = [loss_t for m in msp_modules if (loss_t := m.compute_z_loss()) is not None]
+            bal_losses = [
+                loss_t
+                for m in msp_modules
+                if (loss_t := m.compute_balance_loss()) is not None
+            ]
+            z_losses = [
+                loss_t
+                for m in msp_modules
+                if (loss_t := m.compute_z_loss()) is not None
+            ]
 
-            spec_loss = torch.stack(spec_losses).mean() if spec_losses else torch.tensor(0.0, device=device)
-            bal_loss = torch.stack(bal_losses).mean() if bal_losses else torch.tensor(0.0, device=device)
-            z_loss = torch.stack(z_losses).mean() if z_losses else torch.tensor(0.0, device=device)
+            spec_loss = (
+                torch.stack(spec_losses).mean()
+                if spec_losses
+                else torch.tensor(0.0, device=device)
+            )
+            bal_loss = (
+                torch.stack(bal_losses).mean()
+                if bal_losses
+                else torch.tensor(0.0, device=device)
+            )
+            z_loss = (
+                torch.stack(z_losses).mean()
+                if z_losses
+                else torch.tensor(0.0, device=device)
+            )
 
             total_loss = loss + 1e-2 * spec_loss + 1e-3 * bal_loss + 1e-2 * z_loss
             # Ensure every trainable parameter is present once in the backward graph
@@ -318,8 +405,6 @@ def main():
 
             if step > 0 and step % save_every == 0 and local_rank == 0:
                 save_checkpoint(ckpt_dir, step, policy, optimizer, is_ddp)
-
-
 
             step += 1
 

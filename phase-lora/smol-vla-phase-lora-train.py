@@ -1,17 +1,8 @@
-import inspect
-import types
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
-from pathlib import Path
-from typing import Literal
+from dataclasses import dataclass
 
 import torch
-import torch.nn.functional as F
-from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
-from lerobot.policies.factory import make_pre_post_processors
-from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 from torch import Tensor, nn
-from torch.utils.data import DataLoader
 
 DEVICE = torch.device(
     "cuda"
@@ -24,10 +15,10 @@ DEVICE = torch.device(
 
 class PhaseLoRARouting:
     """
-        Broadcasts route_pe, to all PERoutedLoRALinear layers without altering transformer forward().
-        route_pe is a (B=batch_size, 2) shared tensor of (P, E) routing coefficients in range [0, 1] that is propagated to action expert layers.
-        P: event phase progress in range [0.0=start, 1.0=end]
-        B: event phase indicator in range[0.0=inactive, 1.0=active]
+    Broadcasts route_pe, to all PERoutedLoRALinear layers without altering transformer forward().
+    route_pe is a (B=batch_size, 2) shared tensor of (P, E) routing coefficients in range [0, 1] that is propagated to action expert layers.
+    P: event phase progress in range [0.0=start, 1.0=end]
+    B: event phase indicator in range[0.0=inactive, 1.0=active]
     """
 
     enabled: bool = True
@@ -50,6 +41,7 @@ Code Adapted from: PhaseLoRA: Control-Regime-Conditioned Low-Rank Adaptation for
 Source: https://github.com/Grinffin/PhaseLoRA
 Directory: PhaseLoRA/src/openpi/models_pytorch/gemma_pytorch.py
 """
+
 
 @dataclass
 class PhaseLoRAConfig:
@@ -79,8 +71,8 @@ class PhaseLoRAConfig:
 
 class PERoutedLoRALinear(nn.Module):
     """Single-bank PhaseLoRA: DeltaW(P, E) = (B0 + P*B_p + E*B_e + P*E*B_pe) A."""
-    # TODO: Switch to Multibank PhaseLora, different Lora for different phases
 
+    # TODO: Switch to Multibank PhaseLora, different Lora for different phases
     def __init__(
         self,
         base_linear: nn.Linear,
@@ -116,6 +108,7 @@ class PERoutedLoRALinear(nn.Module):
 
         """
 
+        # DeltaW(P, E) = (B0 + P*B_p + E*B_e + P*E*B_pe) A
         self.lora_a = nn.Linear(
             base_linear.in_features, rank, bias=False, device=device, dtype=lora_dtype
         )
@@ -138,3 +131,40 @@ class PERoutedLoRALinear(nn.Module):
         nn.init.zeros_(self.lora_b_p.weight)
         nn.init.zeros_(self.lora_b_e.weight)
         nn.init.zeros_(self.lora_b_pe.weight)
+
+    def forward_pass_lora(self, x: Tensor) -> Tensor:
+        W_base_matrix = self.base_linear(x)
+        if not PhaseLoRARouting.enabled:
+            return W_base_matrix
+
+        lora_dtype = self.lora_a.weight.dtype
+        route_pe = self._resolve_route_pe(x, lora_dtype)
+        # get the previous route
+        p, e = route_pe[:, 0], route_pe[:, 1]
+        c_bp, c_be, c_bpe = (p, e, p * e)
+
+        a_out = self.lora_a(x.to(dtype=lora_dtype))
+        b_lora = self.lora_b_base(a_out)
+
+        # we need to reshape the c_bp, c_be, c_bpe to match the shape for matmul
+        while c_bp.ndim < lora.ndim:
+            c_bp = c_bp.unsqueeze(-1)
+            c_be = c_be.unsqueeze(-1)
+            c_bpe = c_bpe.unsqueeze(-1)
+
+        # DeltaW(P, E) = (B0 + P*B_p + E*B_e + P*E*B_pe) A
+        lora = (
+            b_lora
+            + c_bp * self.lora_b_p(a_out)
+            + c_be * self.lora_b_e(a_out)
+            + c_bpe * self.lora_b_pe(a_out)
+        )
+        return W_base_matrix + (lora * self.scaling).to(dtype=W_base_matrix.dtype)
+
+    @property
+    def weight(self):
+        return self.base_linear.weight
+
+    @property
+    def bias(self):
+        return self.base_linear.bias

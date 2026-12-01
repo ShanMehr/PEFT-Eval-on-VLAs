@@ -49,6 +49,7 @@ dryrun-simul = "python3 -m smol-vla-dry-run-simul"
 smolvla-peft-dataset = "python3 -m smolvla-peft-huggingface"
 smolvla-lora-sp = "python3 smolVLA_LoRA-SP"
 train-phase-lora = "python3 -m phase-lora.smol-vla-phase-lora-train"
+train-lora-sp = "python3 -m lora-sp-smolvla.smolVLA_LoRA-SP"
 
 
 # --- CUDA Feature ---

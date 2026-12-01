@@ -132,6 +132,35 @@ class PERoutedLoRALinear(nn.Module):
         nn.init.zeros_(self.lora_b_e.weight)
         nn.init.zeros_(self.lora_b_pe.weight)
 
+    def _resolve_route_pe(self, x: Tensor, dtype: torch.dtype) -> Tensor:
+        """
+        Resolve the route_pe tensor for the current forward pass.
+        If PhaseLoRARouting.route_pe is set, use it directly.
+        If not, compute it from the input tensor x.
+        Used to grab the propagated P, E routing coefficients from the context manager.
+        """
+        route_pe = PhaseLoRARouting.route_pe
+
+        if route_pe is None:
+            # on the first layer preceding gru we need to compute the route_pe from the input tensor x
+            route_pe = torch.full(
+                (x.shape[0], 2), 0.5, device=x.device, dtype=torch.float32
+            )
+        else:
+            route_pe = route_pe.to(device=x.device, dtype=torch.float32)
+        if route_pe.ndim == 1:
+            route_pe = route_pe.unsqueeze(0)
+        if route_pe.shape[0] == 1 and x.shape[0] > 1:
+            route_pe = route_pe.expand(x.shape[0], -1)
+        if route_pe.shape[0] != x.shape[0] or route_pe.shape[-1] != 2:
+            raise ValueError(
+                f"Expected route_pe shape ({x.shape[0]}, 2), got {tuple(route_pe.shape)}"
+            )
+        # range of P, E is [0.0, 1.0], so we clamp to that range
+        return route_pe.clamp(0.0, 1.0).to(dtype=dtype)
+
+
+
     def forward_pass_lora(self, x: Tensor) -> Tensor:
         W_base_matrix = self.base_linear(x)
         if not PhaseLoRARouting.enabled:
@@ -168,3 +197,10 @@ class PERoutedLoRALinear(nn.Module):
     @property
     def bias(self):
         return self.base_linear.bias
+
+def main():
+    print("PhaseLoRA training initialized.")
+    REPO_ID = "lerobot/libero"
+
+if __name__ == "__main__":
+    main()

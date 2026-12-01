@@ -159,8 +159,6 @@ class PERoutedLoRALinear(nn.Module):
         # range of P, E is [0.0, 1.0], so we clamp to that range
         return route_pe.clamp(0.0, 1.0).to(dtype=dtype)
 
-
-
     def forward_pass_lora(self, x: Tensor) -> Tensor:
         W_base_matrix = self.base_linear(x)
         if not PhaseLoRARouting.enabled:
@@ -197,6 +195,11 @@ class PERoutedLoRALinear(nn.Module):
     @property
     def bias(self):
         return self.base_linear.bias
+
+class PhaseLoRARouter(nn.Module):
+    def __init__(self):
+        super().__init__()
+
 
 def main():
     print("PhaseLoRA training initialized.")

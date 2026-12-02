@@ -42,7 +42,7 @@ register-cuda-kernel = 'python3 -m ipykernel install --user --name="ecs-271" --d
 
 # Dataset-Training
 train_lora = "python3 -m lora.train_lora"
-train_phase_lora = "python3 -m lora.train_phase_lora"
+train_phase_lora = "python3 -m phaselora.train_phase_lora"
 
 # Reinforcement-Learning-Environment
 train_rl_lora = "python3 -m simulation.smol-train-lora-rl"

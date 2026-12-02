@@ -271,6 +271,8 @@ def main():
                 we only compare flow matching expert
                 we pause executino and run inference on a batch once in a while
             """
+
+            # TODO: aggregate these states in a graph and save to disk
             if opt_step % 250 == 0:
                 action_mse, action_mae = compute_action_metrics(
                     policy,

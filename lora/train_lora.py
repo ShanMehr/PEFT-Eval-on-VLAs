@@ -18,7 +18,7 @@ BASE_MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
 OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 
-BATCH_SIZE = 16
+BATCH_SIZE = 10 # set to a higher value like 15
 GRAD_ACCUM_STEPS = 4
 MAX_STEPS = 10
 LEARNING_RATE = 1e-4
@@ -133,6 +133,9 @@ def main():
     os.cpu_count()
     MODEL_ID = "HuggingFaceVLA/smolvla_libero"
     DATASET_ID = "lerobot/libero"  # Drop-in replacement dataset
+
+    cpu_count = os.cpu_count() or 1
+    workers = cpu_count // 2
     DEVICE = torch.device(
         "cuda"
         if torch.cuda.is_available()
@@ -201,11 +204,12 @@ def main():
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
 
+
     dataloader = DataLoader(
         dataset,
         batch_size=BATCH_SIZE,
         shuffle=True,
-        num_workers=4,
+        num_workers=workers,
         pin_memory=True,
         drop_last=True,
     )
@@ -237,8 +241,7 @@ def main():
             batch = preprocess(raw_batch)
 
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                flow_matching_loss, value_outputted = policy.forward(batch)
-                print(value_outputted)
+                flow_matching_loss, _ = policy.forward(batch)
                 scaled_loss = flow_matching_loss / GRAD_ACCUM_STEPS
 
             # backprpopagate

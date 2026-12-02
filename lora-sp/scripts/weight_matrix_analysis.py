@@ -25,21 +25,21 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Dict
 
 import torch
-from safetensors import safe_open
 from safetensors.torch import load_file as load_safetensor
 
 
-def load_weights(path: str | Path, device: str = "cpu") -> Dict[str, torch.Tensor]:
+def load_weights(path: str | Path, device: str = "cpu") -> dict[str, torch.Tensor]:
     """Load tensors from a safetensors file into Torch tensors on the selected device."""
     path = Path(path)
     if path.is_dir():
         # Automatically pick first *.safetensors file inside the directory
         candidates = sorted(path.glob("*.safetensors"))
         if not candidates:
-            raise FileNotFoundError(f"{path} is a directory but no .safetensors file was found.")
+            raise FileNotFoundError(
+                f"{path} is a directory but no .safetensors file was found."
+            )
         path = candidates[0]
         print(f"→ Using file: {path.name}")
     if not path.is_file():
@@ -55,7 +55,7 @@ def load_weights(path: str | Path, device: str = "cpu") -> Dict[str, torch.Tenso
     return normalized_tensors
 
 
-def filter_linear_weights(tensors: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+def filter_linear_weights(tensors: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     """Return only 2-D matrices whose names end with `.weight`."""
     return {
         name: tensor
@@ -75,10 +75,23 @@ def compute_singular_values(matrix: torch.Tensor, k: int | None = None) -> torch
 
 def main():
     parser = argparse.ArgumentParser(description="Weight-matrix SVD analysis")
-    parser.add_argument("--pretrained", type=Path, required=True, help="Path to pretrained .safetensors")
-    parser.add_argument("--finetuned", type=Path, required=True, help="Path to finetuned .safetensors")
-    parser.add_argument("--device", type=str, default="cpu", help="Device to run SVD on (cpu/cuda:0 ...)")
-    parser.add_argument("--plot", action="store_true", help="Save scatter plots of 90% SV counts per layer.")
+    parser.add_argument(
+        "--pretrained", type=Path, required=True, help="Path to pretrained .safetensors"
+    )
+    parser.add_argument(
+        "--finetuned", type=Path, required=True, help="Path to finetuned .safetensors"
+    )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default="cpu",
+        help="Device to run SVD on (cpu/cuda:0 ...)",
+    )
+    parser.add_argument(
+        "--plot",
+        action="store_true",
+        help="Save scatter plots of 90% SV counts per layer.",
+    )
     args = parser.parse_args()
 
     print("Loading tensors …")
@@ -103,7 +116,14 @@ def main():
         return {thr: [] for thr in THRESHOLDS}
 
     def _cat_dict():
-        return {"layers": [], "labels": [], "pt": _init_thr_dict(), "ft": _init_thr_dict(), "diff": _init_thr_dict(), "k99": []}
+        return {
+            "layers": [],
+            "labels": [],
+            "pt": _init_thr_dict(),
+            "ft": _init_thr_dict(),
+            "diff": _init_thr_dict(),
+            "k99": [],
+        }
 
     categories = {
         "vision_tower": _cat_dict(),
@@ -119,7 +139,9 @@ def main():
         matches = re.findall(r"\.layers\.([0-9]+)", tensor_name)
         return int(matches[-1]) if matches else None
 
-    print(f"Found {len(shared_keys)} shared linear layers. Computing SVD + 90% energy counts…")
+    print(
+        f"Found {len(shared_keys)} shared linear layers. Computing SVD + 90% energy counts…"
+    )
     for idx, name in enumerate(shared_keys):
         pt_w = pt_linear[name].to(device)
         ft_w = ft_linear[name].to(device)
@@ -182,7 +204,7 @@ def main():
 
         # Print only 90% ratios in summary for brevity
         thr90 = 0.9
-        idx90 = THRESHOLDS.index(thr90)
+        THRESHOLDS.index(thr90)
         r_pt90 = categories[cat]["pt"][thr90][-1]
         r_ft90 = categories[cat]["ft"][thr90][-1]
         r_diff90 = categories[cat]["diff"][thr90][-1]
@@ -207,7 +229,13 @@ def main():
 
                 # annotate component labels
                 for i, lbl in enumerate(data["labels"]):
-                    plt.annotate(lbl, (data["layers"][i], data["pt"][thr][i]), fontsize=7, rotation=45, ha="right")
+                    plt.annotate(
+                        lbl,
+                        (data["layers"][i], data["pt"][thr][i]),
+                        fontsize=7,
+                        rotation=45,
+                        ha="right",
+                    )
 
                 plt.xlabel(f"Layer index ({cat})")
                 plt.ylabel(f"{thr_label}% SV / full rank")
@@ -221,7 +249,9 @@ def main():
                 plt.legend()
                 plt.tight_layout()
                 # out_path = Path(f"svd_{thr_label}p_ratio_{cat}.png")
-                out_path = Path(f"/home/ghkim/result/{args.name}/svd_{thr_label}p_ratio_{cat}.png")
+                out_path = Path(
+                    f"/home/ghkim/result/{args.name}/svd_{thr_label}p_ratio_{cat}.png"
+                )
                 plt.savefig(out_path, dpi=150)
                 print(f"Plot saved to {out_path.resolve()}")
 
@@ -231,8 +261,10 @@ def main():
             if not data["k99"]:
                 continue
             total_rank = sum(data["k99"])
-            print(f"  [{cat}] Σk = {total_rank} (layers: {len(data['k99'])}) | per-layer k: {data['k99']}")
+            print(
+                f"  [{cat}] Σk = {total_rank} (layers: {len(data['k99'])}) | per-layer k: {data['k99']}"
+            )
 
 
 if __name__ == "__main__":
-    main() 
+    main()

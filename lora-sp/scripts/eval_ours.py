@@ -1,56 +1,51 @@
+import copy
 import logging
 import time
 from contextlib import nullcontext
 from dataclasses import asdict, is_dataclass
 from enum import Enum
+from pathlib import Path
 from pprint import pformat
 from typing import Any
 
-import torch
-from pathlib import Path
-import safetensors.torch as sft
-import copy
-from termcolor import colored
-from tqdm import tqdm
 import matplotlib.pyplot as plt
-
+import safetensors.torch as sft
+import torch
 from common.constants import GRIPPER_EFFORT
-from common.robot_devices.robot_utils import read_end_pose_msg, ctrl_end_pose
-from common.utils.utils import (
-    load_buffer,
-    get_current_action,
-    random_piper_action,
-    random_piper_image,
-    plot_trajectory,
-    pretty_plot,
-    log_time,
-    init_devices
-)
-from configs.eval_ours import EvalOursPipelineConfig
-
-from common.datasets.lerobot_dataset import LeRobotDatasetMetadata
 from common.datasets.factory import make_dataset
+from common.datasets.lerobot_dataset import LeRobotDatasetMetadata
 from common.datasets.sampler import EpisodeAwareSampler
 from common.datasets.utils import cycle
-
 from common.policies.factory import make_policy
+from common.policies.lora import LoraConfig as InjectLoRAConfig
+
 # Adapter injection utilities
-from common.policies.lora import inject_lora, LoraConfig as InjectLoRAConfig
-from common.policies.prefix_tuning import inject_prefix_tuning, PrefixTuningConfig
+from common.policies.lora import inject_lora
 from common.policies.lora_moe import inject_lora_moe
+from common.policies.prefix_tuning import PrefixTuningConfig, inject_prefix_tuning
 from common.policies.pretrained import PreTrainedPolicy
 from common.policies.utils import get_device_from_parameters
-
+from common.robot_devices.robot_utils import ctrl_end_pose, read_end_pose_msg
+from common.utils.adapter_utils import load_adapters
 from common.utils.logging_utils import AverageMeter, MetricsTracker
 from common.utils.random_utils import set_seed
 from common.utils.utils import (
-    get_safe_torch_device,
-    init_logging,
     format_big_number,
+    get_current_action,
+    get_safe_torch_device,
+    init_devices,
+    init_logging,
+    load_buffer,
+    log_time,
+    plot_trajectory,
+    pretty_plot,
+    random_piper_action,
+    random_piper_image,
 )
-from common.utils.adapter_utils import load_adapters
-
 from configs import parser
+from configs.eval_ours import EvalOursPipelineConfig
+from termcolor import colored
+from tqdm import tqdm
 
 
 def evaluate_policy(
@@ -75,18 +70,19 @@ def evaluate_policy(
 def create_batch(piper, exo_rs_cam, wrist_rs_cam, use_devices, task):
     if use_devices:
         return {
-            'observation.state': read_end_pose_msg(piper),
-            'observation.images.exo': exo_rs_cam.image_for_inference(),
-            'observation.images.wrist': wrist_rs_cam.image_for_inference(),
-            'task': [task],
+            "observation.state": read_end_pose_msg(piper),
+            "observation.images.exo": exo_rs_cam.image_for_inference(),
+            "observation.images.wrist": wrist_rs_cam.image_for_inference(),
+            "task": [task],
         }
     else:
         return {
-            'observation.state': random_piper_action(),
-            'observation.images.table': random_piper_image(),
-            'observation.images.wrist': random_piper_image(),
-            'task': [task],
+            "observation.state": random_piper_action(),
+            "observation.images.table": random_piper_image(),
+            "observation.images.wrist": random_piper_image(),
+            "task": [task],
         }
+
 
 def _safe_serialize(x):
     if x is None:
@@ -115,7 +111,9 @@ def eval_main(cfg: EvalOursPipelineConfig):
 
     logging.info("Creating dataset")
     train_dataset_meta = LeRobotDatasetMetadata(
-        cfg.train_dataset.repo_id, cfg.train_dataset.root, revision=cfg.train_dataset.revision
+        cfg.train_dataset.repo_id,
+        cfg.train_dataset.root,
+        revision=cfg.train_dataset.revision,
     )
     if not cfg.online_evaluation:
         dataset = make_dataset(cfg)
@@ -123,19 +121,22 @@ def eval_main(cfg: EvalOursPipelineConfig):
     if cfg.online_evaluation:
         if cfg.use_devices:
             piper, cam = init_devices(cfg)
-            wrist_rs_cam = cam['wrist_rs_cam']
-            exo_rs_cam = cam['exo_rs_cam']
-            table_rs_cam = cam['table_rs_cam']
+            wrist_rs_cam = cam["wrist_rs_cam"]
+            exo_rs_cam = cam["exo_rs_cam"]
+            cam["table_rs_cam"]
         else:
             piper = None
             wrist_rs_cam = None
             exo_rs_cam = None
-            table_rs_cam = None
 
     logging.info("Making policy.")
 
     policy_cfg = copy.deepcopy(cfg.policy)
-    pretrained_path = Path(policy_cfg.pretrained_path) if policy_cfg and policy_cfg.pretrained_path else None
+    pretrained_path = (
+        Path(policy_cfg.pretrained_path)
+        if policy_cfg and policy_cfg.pretrained_path
+        else None
+    )
     if policy_cfg:
         policy_cfg.pretrained_path = None
 
@@ -147,14 +148,21 @@ def eval_main(cfg: EvalOursPipelineConfig):
     # Adapter injection
     if getattr(cfg, "use_lora", False):
         lora_cfg_obj = InjectLoRAConfig(**(cfg.lora_cfg or {}))
-        policy, _ = inject_lora(policy, lora_cfg_obj, target_keywords=cfg.target_keywords)
+        policy, _ = inject_lora(
+            policy, lora_cfg_obj, target_keywords=cfg.target_keywords
+        )
     elif getattr(cfg, "use_prefix_tuning", False):
         pt_cfg_obj = PrefixTuningConfig(**(cfg.prefix_tuning_cfg or {}))
-        policy, _ = inject_prefix_tuning(policy, pt_cfg_obj, target_keywords=cfg.target_keywords)
+        policy, _ = inject_prefix_tuning(
+            policy, pt_cfg_obj, target_keywords=cfg.target_keywords
+        )
     elif getattr(cfg, "use_lora_moe", False):
         from common.policies.lora_moe import LoraMoEConfig
+
         lora_moe_cfg_obj = LoraMoEConfig(**(cfg.lora_moe_cfg or {}))
-        policy, _ = inject_lora_moe(policy, lora_moe_cfg_obj, target_keywords=cfg.target_keywords)
+        policy, _ = inject_lora_moe(
+            policy, lora_moe_cfg_obj, target_keywords=cfg.target_keywords
+        )
 
     policy.to(device=device)
 
@@ -168,12 +176,17 @@ def eval_main(cfg: EvalOursPipelineConfig):
             state = sft.load_file(str(model_file), device=str(device))
             policy.load_state_dict(state, strict=True)
         else:
-            raise FileNotFoundError("No adapters.safetensors or model.safetensors found in " + str(pretrained_path))
+            raise FileNotFoundError(
+                "No adapters.safetensors or model.safetensors found in "
+                + str(pretrained_path)
+            )
 
     step = 0  # number of policy updates (forward + backward + optim)
     num_total_params = sum(p.numel() for p in policy.parameters())
 
-    logging.info(colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}")
+    logging.info(
+        colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}"
+    )
     if cfg.env is not None:
         logging.info(f"{cfg.env.task=}")
     logging.info(f"{num_total_params=} ({format_big_number(num_total_params)})")
@@ -215,7 +228,11 @@ def eval_main(cfg: EvalOursPipelineConfig):
         }
 
         eval_tracker = MetricsTracker(
-            cfg.batch_size, dataset.num_frames, dataset.num_episodes, eval_metrics, initial_step=step
+            cfg.batch_size,
+            dataset.num_frames,
+            dataset.num_episodes,
+            eval_metrics,
+            initial_step=step,
         )
 
     if cfg.online_evaluation:
@@ -225,17 +242,17 @@ def eval_main(cfg: EvalOursPipelineConfig):
         logging.info("Start offline evaluation on a fixed dataset")
         episodes = len(dataset.episodes)
 
-    for episode_num in range(0, episodes):
+    for episode_num in range(episodes):
         if cfg.online_evaluation:
-            start_frame=0
+            start_frame = 0
             end_frame = cfg.max_steps
         else:
-            start_frame = dataset.episode_data_index['from'][episode_num]
-            end_frame = dataset.episode_data_index['to'][episode_num]
+            start_frame = dataset.episode_data_index["from"][episode_num]
+            end_frame = dataset.episode_data_index["to"][episode_num]
 
         buffer = [[] for _ in range(policy.config.n_action_steps)]
-        fig_2d, ax_2d = plt.subplots(4,2,figsize=[25, 15])
-        fig_3d, ax_3d = plt.subplots(subplot_kw={'projection': '3d'}, figsize=[25, 15])
+        fig_2d, ax_2d = plt.subplots(4, 2, figsize=[25, 15])
+        fig_3d, ax_3d = plt.subplots(subplot_kw={"projection": "3d"}, figsize=[25, 15])
 
         action_pred_list = []
         action_ans_list = []
@@ -245,7 +262,9 @@ def eval_main(cfg: EvalOursPipelineConfig):
             start_time = time.perf_counter()
 
             if cfg.online_evaluation:
-                batch = create_batch(piper, exo_rs_cam, wrist_rs_cam, cfg.use_devices, cfg.task)
+                batch = create_batch(
+                    piper, exo_rs_cam, wrist_rs_cam, cfg.use_devices, cfg.task
+                )
             else:
                 batch = next(dl_iter)
                 eval_tracker.dataloading_s = time.perf_counter() - start_time
@@ -260,7 +279,7 @@ def eval_main(cfg: EvalOursPipelineConfig):
             # Plot Trajectory
             action_pred = policy.select_action(batch).squeeze()
             if not cfg.online_evaluation:
-                action_ans =  batch['action'].squeeze()[0]
+                action_ans = batch["action"].squeeze()[0]
             # if len(policy._action_queue) < 45:
             #     policy.reset()
 
@@ -280,14 +299,24 @@ def eval_main(cfg: EvalOursPipelineConfig):
             if cfg.online_evaluation:
                 end_pose_data = action_pred[:6].cpu().to(dtype=int).tolist()
                 gripper_data = [action_pred[6].cpu().to(dtype=int), GRIPPER_EFFORT]
-                ctrl_end_pose(piper, end_pose_data, gripper_data) if piper is not None else None
+                ctrl_end_pose(
+                    piper, end_pose_data, gripper_data
+                ) if piper is not None else None
                 t_action_publish = log_time()
             else:
                 t_action_publish = log_time()
 
-            action_pred_list.append(action_pred.cpu() if isinstance(action_pred, torch.Tensor) else action_pred)
+            action_pred_list.append(
+                action_pred.cpu()
+                if isinstance(action_pred, torch.Tensor)
+                else action_pred
+            )
             if not cfg.online_evaluation:
-                action_ans_list.append(action_ans.cpu() if isinstance(action_ans, torch.Tensor) else action_ans)
+                action_ans_list.append(
+                    action_ans.cpu()
+                    if isinstance(action_ans, torch.Tensor)
+                    else action_ans
+                )
 
             # Step Logger
             step += 1
@@ -307,12 +336,12 @@ def eval_main(cfg: EvalOursPipelineConfig):
 
         plot_trajectory(ax_2d, action_pred_list)
         if not cfg.online_evaluation:
-            plot_trajectory(ax_2d, action_ans_list, mode='ans')
-        pretty_plot(fig_2d, ax_2d, 'pi0 evaluation')
+            plot_trajectory(ax_2d, action_ans_list, mode="ans")
+        pretty_plot(fig_2d, ax_2d, "pi0 evaluation")
 
-        plot_trajectory(ax_3d, action_pred_list, projection='3d')
+        plot_trajectory(ax_3d, action_pred_list, projection="3d")
         if not cfg.online_evaluation:
-            plot_trajectory(ax_3d, action_ans_list, projection='3d', mode='ans')
+            plot_trajectory(ax_3d, action_ans_list, projection="3d", mode="ans")
         pretty_plot(ax_3d)
 
         fig_2d.show()

@@ -15,13 +15,11 @@
 import os
 import pickle
 from pathlib import Path
-from typing import Any, List
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import torch
-from zmq.sugar import tracker
-
 from common.utils.utils import format_big_number
 
 
@@ -114,13 +112,17 @@ class MetricsTracker:
         self.episodes = self.samples / self._avg_samples_per_ep
         self.epochs = self.samples / self._num_frames
 
-    def __getattr__(self, name: str) -> int | dict[str, AverageMeter] | AverageMeter | Any:
+    def __getattr__(
+        self, name: str
+    ) -> int | dict[str, AverageMeter] | AverageMeter | Any:
         if name in self.__dict__:
             return self.__dict__[name]
         elif name in self.metrics:
             return self.metrics[name]
         else:
-            raise AttributeError(f"'{self.__class__.__name__}' object has no attribute '{name}'")
+            raise AttributeError(
+                f"'{self.__class__.__name__}' object has no attribute '{name}'"
+            )
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name in self.__dict__:
@@ -128,7 +130,9 @@ class MetricsTracker:
         elif name in self.metrics:
             self.metrics[name].update(value)
         else:
-            raise AttributeError(f"'{self.__class__.__name__}' object has no attribute '{name}'")
+            raise AttributeError(
+                f"'{self.__class__.__name__}' object has no attribute '{name}'"
+            )
 
     def step(self) -> None:
         """
@@ -169,6 +173,7 @@ class MetricsTracker:
         for m in self.metrics.values():
             m.reset()
 
+
 def log_wandb_tracker(wandb_logger, tracker, output_dict, step, mode="train"):
     if wandb_logger:
         wandb_log_dict = tracker.to_dict()
@@ -177,19 +182,29 @@ def log_wandb_tracker(wandb_logger, tracker, output_dict, step, mode="train"):
         wandb_logger.log_dict(wandb_log_dict, step, mode=mode)
     tracker.reset_averages()
 
+
 def log_wandb_k_dist(wandb_logger, k_dist, step, mode="k_dist"):
     if wandb_logger:
         wandb_log_k_mean = get_k_mean(k_dist).values()
         wandb_log_k_freq = get_k_freq(k_dist)
 
-        wandb_logger.log_bar(wandb_log_k_mean, column_name=("layer_idx", "k_mean"), step=step, mode=mode, title='layer_idx vs k_mean')
-        wandb_logger.log_hist(wandb_log_k_freq, step, mode=mode, title='k vs count over entire layers')
+        wandb_logger.log_bar(
+            wandb_log_k_mean,
+            column_name=("layer_idx", "k_mean"),
+            step=step,
+            mode=mode,
+            title="layer_idx vs k_mean",
+        )
+        wandb_logger.log_hist(
+            wandb_log_k_freq, step, mode=mode, title="k vs count over entire layers"
+        )
+
 
 def get_k_mean(dist) -> dict[str, float]:
     mean_dict = {}
     for k, v in dist.items():
         if isinstance(v, torch.Tensor):
-            mean_dict[k] = (v.to(torch.float32).mean().item())
+            mean_dict[k] = v.to(torch.float32).mean().item()
         elif isinstance(v, np.ndarray):
             mean_dict[k] = np.mean(v)
         elif isinstance(v, int):
@@ -197,6 +212,7 @@ def get_k_mean(dist) -> dict[str, float]:
         else:
             raise NotImplementedError
     return mean_dict
+
 
 def get_k_freq(dist):
     vals = []
@@ -212,11 +228,10 @@ def get_k_freq(dist):
     all_vals = torch.cat(vals).numpy()
     return all_vals
 
+
 def log_csv_k_dist(
-        output_path: Path | str,
-        k_dist: dict[str, torch.Tensor],
-        step: int
-    ) -> None:
+    output_path: Path | str, k_dist: dict[str, torch.Tensor], step: int
+) -> None:
     output_path_mean = output_path / "k_mean"
     output_path_freq = output_path / "k_freq"
     output_path_raw = output_path / "k_raw"

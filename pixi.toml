@@ -40,17 +40,11 @@ format = "ruff format ."
 # mainly for hive machine
 register-cuda-kernel = 'python3 -m ipykernel install --user --name="ecs-271" --display-name="Python (Pixi CUDA)"'
 
-# Runners
-test-smol-vla-peft-rl = "python3 -m smol-vla-peft-rl"
-test-smol-vla-peft2 = "python3 -m smolVLA_PEFT_ver2"
-test-qlora-peft = "python3 -m SmolVLA_QLoRA"
-test-qlora-peft-simul = "python3 -m SmolVLA_QLoRA_closed_loop_sim"
-dryrun-simul = "python3 -m smol-vla-dry-run-simul"
-smolvla-peft-dataset = "python3 -m smolvla-peft-huggingface"
-smolvla-lora-sp = "python3 smolVLA_LoRA-SP"
-train-phase-lora = "python3 -m phase-lora.smol-vla-phase-lora-train"
-train-lora-sp = "python3 -m lora-sp-smolvla.smolVLA_LoRA-SP"
+# training
+lora-train = "python3 -m training.smol-train-lora"
 
+# Simulation
+lora-rl-train = "python3 -m simulation.smol-train-lora-rl"
 
 # --- CUDA Feature ---
 [feature.cuda]

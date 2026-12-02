@@ -12,23 +12,27 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import abc
+import builtins
 import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Type, TypeVar
+from typing import TypeVar
 
 import draccus
+from common.optim.optimizers import OptimizerConfig
+from common.optim.schedulers import LRSchedulerConfig
+from common.utils.hub import HubMixin
+from common.utils.utils import (
+    auto_select_torch_device,
+    is_amp_available,
+    is_torch_device_available,
+)
+from configs.types import FeatureType, NormalizationMode, PolicyFeature
 from huggingface_hub import hf_hub_download
 from huggingface_hub.constants import CONFIG_NAME
 from huggingface_hub.errors import HfHubHTTPError
 from transformers import PretrainedConfig as HFPretrainedConfig
-
-from common.optim.optimizers import OptimizerConfig
-from common.optim.schedulers import LRSchedulerConfig
-from common.utils.hub import HubMixin
-from common.utils.utils import auto_select_torch_device, is_amp_available, is_torch_device_available
-from configs.types import FeatureType, NormalizationMode, PolicyFeature
 
 # Generic variable that is either PreTrainedConfig or a subclass thereof
 T = TypeVar("T", bound="PreTrainedConfig")
@@ -66,7 +70,9 @@ class PreTrainedConfig(draccus.ChoiceRegistry, HubMixin, HFPretrainedConfig, abc
         self.pretrained_path = None
         if not self.device or not is_torch_device_available(self.device):
             auto_device = auto_select_torch_device()
-            logging.warning(f"Device '{self.device}' is not available. Switching to '{auto_device}'.")
+            logging.warning(
+                f"Device '{self.device}' is not available. Switching to '{auto_device}'."
+            )
             self.device = auto_device.type
 
         # Automatically deactivate AMP if necessary
@@ -106,25 +112,29 @@ class PreTrainedConfig(draccus.ChoiceRegistry, HubMixin, HFPretrainedConfig, abc
 
     @property
     def robot_state_feature(self) -> PolicyFeature | None:
-        for _, ft in self.input_features.items():
+        for ft in self.input_features.values():
             if ft.type is FeatureType.STATE:
                 return ft
         return None
 
     @property
     def env_state_feature(self) -> PolicyFeature | None:
-        for _, ft in self.input_features.items():
+        for ft in self.input_features.values():
             if ft.type is FeatureType.ENV:
                 return ft
         return None
 
     @property
     def image_features(self) -> dict[str, PolicyFeature]:
-        return {key: ft for key, ft in self.input_features.items() if ft.type is FeatureType.VISUAL}
+        return {
+            key: ft
+            for key, ft in self.input_features.items()
+            if ft.type is FeatureType.VISUAL
+        }
 
     @property
     def action_feature(self) -> PolicyFeature | None:
-        for _, ft in self.output_features.items():
+        for ft in self.output_features.values():
             if ft.type is FeatureType.ACTION:
                 return ft
         return None
@@ -135,11 +145,11 @@ class PreTrainedConfig(draccus.ChoiceRegistry, HubMixin, HFPretrainedConfig, abc
 
     @classmethod
     def from_pretrained(
-        cls: Type[T],
+        cls: builtins.type[T],
         pretrained_name_or_path: str | Path,
         *,
         force_download: bool = False,
-        resume_download: bool = None,
+        resume_download: bool | None = None,
         proxies: dict | None = None,
         token: str | bool | None = None,
         cache_dir: str | Path | None = None,

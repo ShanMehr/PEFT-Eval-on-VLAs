@@ -1,14 +1,14 @@
 import datetime as dt
 import logging
 from dataclasses import dataclass, field
-from typing import Any
 from pathlib import Path
-import draccus
+from typing import Any
 
+import draccus
+from common.policies.extensions import ExtendedConfig
 from configs import parser
 from configs.default import DatasetConfig, EvalConfig, WandBConfig
 from configs.policies import PreTrainedConfig
-from common.policies.extensions import ExtendedConfig
 
 
 @dataclass
@@ -30,9 +30,9 @@ class EvalRealTimeOursPipelineConfig:
     temporal_ensemble: bool = False
     fps: int = 5
     use_devices: bool = True
-    task: str = 'test'
+    task: str = "test"
     max_steps: int = 1000000
-    cam_list: list[str] = field(default_factory=lambda: ['wrist', 'exo', 'table'])
+    cam_list: list[str] = field(default_factory=lambda: ["wrist", "exo", "table"])
 
     # Adapter configs
     adapter_path: Path | None = None
@@ -55,13 +55,14 @@ class EvalRealTimeOursPipelineConfig:
     prefix_tuning_cfg: dict[str, Any] | None = None
     lora_moe_cfg: dict[str, Any] | None = None
 
-
     def __post_init__(self):
         # HACK: We parse again the cli args here to get the pretrained path if there was one.
         policy_path = parser.get_path_arg("policy")
         if policy_path:
             cli_overrides = parser.get_cli_overrides("policy")
-            self.policy = PreTrainedConfig.from_pretrained(policy_path, cli_overrides=cli_overrides)
+            self.policy = PreTrainedConfig.from_pretrained(
+                policy_path, cli_overrides=cli_overrides
+            )
             self.policy.pretrained_path = policy_path
 
         else:

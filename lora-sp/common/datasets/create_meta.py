@@ -1,13 +1,12 @@
 import json
 import os
 
-from tqdm import tqdm
-from datasets import load_dataset
 import cv2
 import numpy as np
-
 from common.constants import META_INFO_TEMPLATE, META_STATS_TEMPLATE, TASK_LIST
 from common.datasets.compute_stats import sample_indices
+from datasets import load_dataset
+from tqdm import tqdm
 
 
 def compute_online_stats(data_iter, reduce_axes=None, reshape=None):
@@ -56,7 +55,7 @@ def compute_online_stats(data_iter, reduce_axes=None, reshape=None):
 
 
 def create_meta(root_dir, episodes):
-    os.makedirs(os.path.join(root_dir,"meta"), exist_ok=True)
+    os.makedirs(os.path.join(root_dir, "meta"), exist_ok=True)
 
     ep = []
     tasks = []
@@ -64,8 +63,8 @@ def create_meta(root_dir, episodes):
     stats = META_STATS_TEMPLATE
 
     tasks_dict = {}
-    for k,v in enumerate(TASK_LIST):
-        tasks_dict[str(k)]=v
+    for k, v in enumerate(TASK_LIST):
+        tasks_dict[str(k)] = v
 
     total_frames = 0
     sample_ep_indices = sample_indices(episodes)
@@ -83,17 +82,30 @@ def create_meta(root_dir, episodes):
 
     # fetch data of each episode
     for i in tqdm(range(episodes)):
-        parquet_file = os.path.join(root_dir, f"data/chunk-{i//50:03d}/episode_{i:06d}.parquet")
-        exo_file = os.path.join(root_dir, f"videos/chunk-{i//50:03d}/observation.images.exo/episode_{i:06d}.mp4")
-        wrist_file = os.path.join(root_dir, f"videos/chunk-{i//50:03d}/observation.images.wrist/episode_{i:06d}.mp4")
-        table_file = os.path.join(root_dir, f"videos/chunk-{i//50:03d}/observation.images.table/episode_{i:06d}.mp4")
+        parquet_file = os.path.join(
+            root_dir, f"data/chunk-{i // 50:03d}/episode_{i:06d}.parquet"
+        )
+        exo_file = os.path.join(
+            root_dir,
+            f"videos/chunk-{i // 50:03d}/observation.images.exo/episode_{i:06d}.mp4",
+        )
+        wrist_file = os.path.join(
+            root_dir,
+            f"videos/chunk-{i // 50:03d}/observation.images.wrist/episode_{i:06d}.mp4",
+        )
+        table_file = os.path.join(
+            root_dir,
+            f"videos/chunk-{i // 50:03d}/observation.images.table/episode_{i:06d}.mp4",
+        )
 
-        parquet_data = load_dataset("parquet", data_files=parquet_file)['train']
-        ep.append({
-            "episode_index": i,
-            "tasks": tasks_dict[str(parquet_data[0]['task_index'])],
-            "length": len(parquet_data),
-        })
+        parquet_data = load_dataset("parquet", data_files=parquet_file)["train"]
+        ep.append(
+            {
+                "episode_index": i,
+                "tasks": tasks_dict[str(parquet_data[0]["task_index"])],
+                "length": len(parquet_data),
+            }
+        )
 
         total_frames += len(parquet_data)
         exo_cap = cv2.VideoCapture(exo_file)
@@ -104,13 +116,13 @@ def create_meta(root_dir, episodes):
             for frame_idx in tqdm(range(len(parquet_data))):
                 frame_data = parquet_data[frame_idx]
 
-                action_df.append(frame_data['action'])
-                observation_state_df.append(frame_data['observation.state'])
-                timestamp_df.append(frame_data['timestamp'])
-                frame_index_df.append(frame_data['frame_index'])
-                episode_index_df.append(frame_data['episode_index'])
-                task_index_df.append(frame_data['task_index'])
-                index_df.append(frame_data['index'])
+                action_df.append(frame_data["action"])
+                observation_state_df.append(frame_data["observation.state"])
+                timestamp_df.append(frame_data["timestamp"])
+                frame_index_df.append(frame_data["frame_index"])
+                episode_index_df.append(frame_data["episode_index"])
+                task_index_df.append(frame_data["task_index"])
+                index_df.append(frame_data["index"])
 
                 _, exo_frame = exo_cap.read()
                 _, wrist_frame = wrist_cap.read()
@@ -121,29 +133,26 @@ def create_meta(root_dir, episodes):
                 observation_images_table_df.append(table_frame)
 
     # save meta/episodes.jsonl
-    with open(os.path.join(root_dir, 'meta/episodes.jsonl'), "w") as f:
+    with open(os.path.join(root_dir, "meta/episodes.jsonl"), "w") as f:
         for entry in ep:
             json.dump(entry, f)
             f.write("\n")
 
     # save meta/info.json
-    info['total_episodes'] = episodes
-    info['total_frames'] = total_frames
-    info['total_videos'] = episodes
-    info['total_chunks'] = (episodes // info['chunks_size'])+1
-    info['splits']['train'] = f"0:{episodes}"
+    info["total_episodes"] = episodes
+    info["total_frames"] = total_frames
+    info["total_videos"] = episodes
+    info["total_chunks"] = (episodes // info["chunks_size"]) + 1
+    info["splits"]["train"] = f"0:{episodes}"
 
-    with open(os.path.join(root_dir, 'meta/info.json'), "w") as f:
+    with open(os.path.join(root_dir, "meta/info.json"), "w") as f:
         json.dump(info, f, indent=4)
 
     # save meta/tasks.jsonl
-    for k,v in tasks_dict.items():
-        tasks.append({
-            "task_index": int(k),
-            "task": v
-        })
+    for k, v in tasks_dict.items():
+        tasks.append({"task_index": int(k), "task": v})
 
-    with open(os.path.join(root_dir, 'meta/tasks.jsonl'), "w") as f:
+    with open(os.path.join(root_dir, "meta/tasks.jsonl"), "w") as f:
         for entry in tasks:
             json.dump(entry, f)
             f.write("\n")
@@ -221,34 +230,42 @@ def create_meta(root_dir, episodes):
         "max": stacked_index.max(axis=0).reshape(1).tolist(),
         "min": stacked_index.min(axis=0).reshape(1).tolist(),
     }
-    del stacked_action, stacked_observation_state, stacked_timestamp, stacked_frame_index, stacked_episode_index, stacked_task_index, stacked_index
+    del (
+        stacked_action,
+        stacked_observation_state,
+        stacked_timestamp,
+        stacked_frame_index,
+        stacked_episode_index,
+        stacked_task_index,
+        stacked_index,
+    )
 
     stacked_exo = np.stack(observation_images_exo_df, axis=0)
     stacked_wrist = np.stack(observation_images_wrist_df, axis=0)
     stacked_table = np.stack(observation_images_table_df, axis=0)
 
-    stats["observation.images.exo"]={
-        "mean":stacked_exo.mean(axis=(0,1,2)).reshape(3,1,1).tolist(),
-        "std":stacked_exo.std(axis=(0,1,2)).reshape(3,1,1).tolist(),
-        "max":stacked_exo.max(axis=(0,1,2)).reshape(3,1,1).tolist(),
-        "min":stacked_exo.min(axis=(0,1,2)).reshape(3,1,1).tolist(),
+    stats["observation.images.exo"] = {
+        "mean": stacked_exo.mean(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
+        "std": stacked_exo.std(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
+        "max": stacked_exo.max(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
+        "min": stacked_exo.min(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
     }
-    stats["observation.images.wrist"]={
-        "mean":stacked_wrist.mean(axis=(0,1,2)).reshape(3,1,1).tolist(),
-        "std":stacked_wrist.std(axis=(0,1,2)).reshape(3,1,1).tolist(),
-        "max":stacked_wrist.max(axis=(0,1,2)).reshape(3,1,1).tolist(),
-        "min":stacked_wrist.min(axis=(0,1,2)).reshape(3,1,1).tolist(),
+    stats["observation.images.wrist"] = {
+        "mean": stacked_wrist.mean(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
+        "std": stacked_wrist.std(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
+        "max": stacked_wrist.max(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
+        "min": stacked_wrist.min(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
     }
-    stats["observation.images.table"]={
-        "mean":stacked_table.mean(axis=(0,1,2)).reshape(3,1,1).tolist(),
-        "std":stacked_table.std(axis=(0,1,2)).reshape(3,1,1).tolist(),
-        "max":stacked_table.max(axis=(0,1,2)).reshape(3,1,1).tolist(),
-        "min":stacked_table.min(axis=(0,1,2)).reshape(3,1,1).tolist(),
+    stats["observation.images.table"] = {
+        "mean": stacked_table.mean(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
+        "std": stacked_table.std(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
+        "max": stacked_table.max(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
+        "min": stacked_table.min(axis=(0, 1, 2)).reshape(3, 1, 1).tolist(),
     }
     del stacked_exo, stacked_wrist, stacked_table
 
-    with open(os.path.join(root_dir,"meta/stats.json"),"w") as f:
-        json.dump(stats,f,indent=4)
+    with open(os.path.join(root_dir, "meta/stats.json"), "w") as f:
+        json.dump(stats, f, indent=4)
 
 
 if __name__ == "__main__":

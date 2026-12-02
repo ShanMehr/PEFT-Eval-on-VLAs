@@ -20,15 +20,15 @@ import platform
 import subprocess
 import time
 from copy import copy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import torch
-
-from common.robot_devices.robot_utils import init_robot
-from common.robot_devices.cam_utils import RealSenseCamera
 from common.constants import TASK_LIST
+from common.robot_devices.cam_utils import RealSenseCamera
+from common.robot_devices.robot_utils import init_robot
+
 
 def none_or_int(value):
     if value == "None":
@@ -51,7 +51,9 @@ def auto_select_torch_device() -> torch.device:
         logging.info("Metal backend detected, using cuda.")
         return torch.device("mps")
     else:
-        logging.warning("No accelerated backend detected. Using default cpu, this will be slow.")
+        logging.warning(
+            "No accelerated backend detected. Using default cpu, this will be slow."
+        )
         return torch.device("cpu")
 
 
@@ -99,7 +101,9 @@ def is_torch_device_available(try_device: str) -> bool:
     elif try_device == "cpu":
         return True
     else:
-        raise ValueError(f"Unknown device {try_device}. Supported devices are: cuda, mps or cpu.")
+        raise ValueError(
+            f"Unknown device {try_device}. Supported devices are: cuda, mps or cpu."
+        )
 
 
 def is_amp_available(device: str):
@@ -151,7 +155,10 @@ def _relative_path_between(path1: Path, path2: Path) -> Path:
     except ValueError:  # most likely because path1 is not a subpath of path2
         common_parts = Path(osp.commonpath([path1, path2])).parts
         return Path(
-            "/".join([".."] * (len(path2.parts) - len(common_parts)) + list(path1.parts[len(common_parts) :]))
+            "/".join(
+                [".."] * (len(path2.parts) - len(common_parts))
+                + list(path1.parts[len(common_parts) :])
+            )
         )
 
 
@@ -162,14 +169,22 @@ def print_cuda_memory_usage():
     gc.collect()
     # Also clear the cache if you want to fully release the memory
     torch.cuda.empty_cache()
-    print("Current GPU Memory Allocated: {:.2f} MB".format(torch.cuda.memory_allocated(0) / 1024**2))
-    print("Maximum GPU Memory Allocated: {:.2f} MB".format(torch.cuda.max_memory_allocated(0) / 1024**2))
-    print("Current GPU Memory Reserved: {:.2f} MB".format(torch.cuda.memory_reserved(0) / 1024**2))
-    print("Maximum GPU Memory Reserved: {:.2f} MB".format(torch.cuda.max_memory_reserved(0) / 1024**2))
+    print(
+        f"Current GPU Memory Allocated: {torch.cuda.memory_allocated(0) / 1024**2:.2f} MB"
+    )
+    print(
+        f"Maximum GPU Memory Allocated: {torch.cuda.max_memory_allocated(0) / 1024**2:.2f} MB"
+    )
+    print(
+        f"Current GPU Memory Reserved: {torch.cuda.memory_reserved(0) / 1024**2:.2f} MB"
+    )
+    print(
+        f"Maximum GPU Memory Reserved: {torch.cuda.max_memory_reserved(0) / 1024**2:.2f} MB"
+    )
 
 
 def capture_timestamp_utc():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def say(text, blocking=False):
@@ -187,8 +202,8 @@ def say(text, blocking=False):
         cmd = [
             "PowerShell",
             "-Command",
-            "Add-Type -AssemblyName System.Speech; "
-            f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{text}')",
+            ("Add-Type -AssemblyName System.Speech; "
+            f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{text}')"),
         ]
 
     else:
@@ -197,7 +212,9 @@ def say(text, blocking=False):
     if blocking:
         subprocess.run(cmd, check=True)
     else:
-        subprocess.Popen(cmd, creationflags=subprocess.CREATE_NO_WINDOW if system == "Windows" else 0)
+        subprocess.Popen(
+            cmd, creationflags=subprocess.CREATE_NO_WINDOW if system == "Windows" else 0
+        )
 
 
 def log_say(text, play_sounds, blocking=False):
@@ -239,59 +256,63 @@ def load_buffer(buffer, action_pred_queue):
         item.append(action_pred_queue.popleft().squeeze())
     return buffer
 
+
 def get_current_action(buffer, m=1.0):
     current_action_stack = torch.stack(buffer.pop(0), dim=0)
     indices = torch.arange(current_action_stack.shape[0])
-    weights = torch.exp(-m*indices).cuda()
+    weights = torch.exp(-m * indices).cuda()
     weighted_actions = current_action_stack * weights[:, None]  # apply weights
     current_action = weighted_actions.sum(dim=0) / weights.sum()
     return buffer, current_action
+
 
 def random_piper_action():
     (x, y, z) = torch.rand(3, dtype=torch.float32) * 600000
     (rx, ry, rz) = torch.rand(3, dtype=torch.float32) * 180000
     gripper = torch.rand(1, dtype=torch.float32) * 100000
-    return torch.tensor([x,y,z,rx,ry,rz,gripper]).reshape(1,7)
+    return torch.tensor([x, y, z, rx, ry, rz, gripper]).reshape(1, 7)
+
 
 def random_piper_image():
     return torch.rand(1, 3, 480, 640, dtype=torch.float32)
 
-def plot_trajectory(ax, action_list, projection='2d', mode='pred'):
+
+def plot_trajectory(ax, action_list, projection="2d", mode="pred"):
     # action_list = np.array(action_list)
     action_list = torch.stack(action_list, dim=0)
-    color = 'r' if mode == 'pred' else 'b'
-    if projection == '2d':
-        ax[0,0].plot(action_list[:,0], color=color)
-        ax[1,0].plot(action_list[:,1], color=color)
-        ax[2,0].plot(action_list[:,2], color=color)
-        ax[0,1].plot(action_list[:,3], color=color)
-        ax[1,1].plot(action_list[:,4], color=color)
-        ax[2,1].plot(action_list[:,5], color=color)
-        ax[3,0].plot(action_list[:,6], color=color)
-    elif projection == '3d':
-        ax.plot(action_list[:,0], action_list[:,1], action_list[:,2], color=color)
+    color = "r" if mode == "pred" else "b"
+    if projection == "2d":
+        ax[0, 0].plot(action_list[:, 0], color=color)
+        ax[1, 0].plot(action_list[:, 1], color=color)
+        ax[2, 0].plot(action_list[:, 2], color=color)
+        ax[0, 1].plot(action_list[:, 3], color=color)
+        ax[1, 1].plot(action_list[:, 4], color=color)
+        ax[2, 1].plot(action_list[:, 5], color=color)
+        ax[3, 0].plot(action_list[:, 6], color=color)
+    elif projection == "3d":
+        ax.plot(action_list[:, 0], action_list[:, 1], action_list[:, 2], color=color)
     else:
-        raise ValueError('projection must be \"2d\" or \"3d\"')
+        raise ValueError('projection must be "2d" or "3d"')
 
 
 def pretty_plot(fig, ax, title):
     fig.suptitle(title)
 
-    ax[0, 0].legend(['prediction', 'ground truth'])
-    ax[1, 0].legend(['prediction', 'ground truth'])
-    ax[2, 0].legend(['prediction', 'ground truth'])
-    ax[0, 1].legend(['prediction', 'ground truth'])
-    ax[1, 1].legend(['prediction', 'ground truth'])
-    ax[2, 1].legend(['prediction', 'ground truth'])
-    ax[3, 0].legend(['prediction', 'ground truth'])
+    ax[0, 0].legend(["prediction", "ground truth"])
+    ax[1, 0].legend(["prediction", "ground truth"])
+    ax[2, 0].legend(["prediction", "ground truth"])
+    ax[0, 1].legend(["prediction", "ground truth"])
+    ax[1, 1].legend(["prediction", "ground truth"])
+    ax[2, 1].legend(["prediction", "ground truth"])
+    ax[3, 0].legend(["prediction", "ground truth"])
 
-    ax[0, 0].set_xlabel('x')
-    ax[1, 0].set_xlabel('y')
-    ax[2, 0].set_xlabel('z')
-    ax[0, 1].set_xlabel('rot_x')
-    ax[1, 1].set_xlabel('rot_y')
-    ax[2, 1].set_xlabel('rot_z')
-    ax[3, 0].set_xlabel('gripper')
+    ax[0, 0].set_xlabel("x")
+    ax[1, 0].set_xlabel("y")
+    ax[2, 0].set_xlabel("z")
+    ax[0, 1].set_xlabel("rot_x")
+    ax[1, 1].set_xlabel("rot_y")
+    ax[2, 1].set_xlabel("rot_z")
+    ax[3, 0].set_xlabel("gripper")
 
     ax[0, 0].grid()
     ax[1, 0].grid()
@@ -301,25 +322,28 @@ def pretty_plot(fig, ax, title):
     ax[2, 1].grid()
     ax[3, 0].grid()
 
+
 def log_time():
     return time.perf_counter()
+
 
 def init_devices(cfg, is_recording=False):
     fps = cfg.fps
     cam_list = cfg.cam_list
     cam = {
-        'wrist_rs_cam': None,
-        'exo_rs_cam': None,
-        'table_rs_cam': None,
+        "wrist_rs_cam": None,
+        "exo_rs_cam": None,
+        "table_rs_cam": None,
     }
     piper = init_robot(is_recording=is_recording)
-    if 'wrist' in cam_list:
-        cam['wrist_rs_cam'] = RealSenseCamera('wrist', fps)
-    if 'exo' in cam_list:
-        cam['exo_rs_cam'] = RealSenseCamera('exo', fps)
-    if 'table' in cam_list:
-        cam['table_rs_cam'] = RealSenseCamera('table', fps)
+    if "wrist" in cam_list:
+        cam["wrist_rs_cam"] = RealSenseCamera("wrist", fps)
+    if "exo" in cam_list:
+        cam["exo_rs_cam"] = RealSenseCamera("exo", fps)
+    if "table" in cam_list:
+        cam["table_rs_cam"] = RealSenseCamera("table", fps)
     return piper, cam
+
 
 def get_task_index(task):
     task_list = TASK_LIST
@@ -329,38 +353,40 @@ def get_task_index(task):
         raise NotImplementedError
     return task_list.index(task)
 
+
 def init_keyboard_listener():
     from pynput import keyboard
 
     event = {}
-    event['stop recording'] = False
+    event["stop recording"] = False
     task = {}
-    task['task1 : open the pot'] = False
-    task['task2 : pour the block'] = False
-    task['task3 : push the button'] = False
-    task['task4 : pick and place'] = False
+    task["task1 : open the pot"] = False
+    task["task2 : pour the block"] = False
+    task["task3 : push the button"] = False
+    task["task4 : pick and place"] = False
 
     def on_press(key):
         if key == keyboard.Key.esc:
-            event['stop recording'] = True
+            event["stop recording"] = True
             print("esc is pressed")
-        elif key == keyboard.KeyCode.from_char('1'):
-            task['task1 : open the pot'] = True
+        elif key == keyboard.KeyCode.from_char("1"):
+            task["task1 : open the pot"] = True
             print("task1 : open the pot")
-        elif key == keyboard.KeyCode.from_char('2'):
-            task['task2 : pour the block'] = True
+        elif key == keyboard.KeyCode.from_char("2"):
+            task["task2 : pour the block"] = True
             print("task2 : pour the block")
-        elif key == keyboard.KeyCode.from_char('3'):
-            task['task3 : push the button'] = True
+        elif key == keyboard.KeyCode.from_char("3"):
+            task["task3 : push the button"] = True
             print("task3 : push the button")
-        elif key == keyboard.KeyCode.from_char('4'):
-            task['task4 : pick and place'] = True
+        elif key == keyboard.KeyCode.from_char("4"):
+            task["task4 : pick and place"] = True
             print("task4 : pick and place")
 
     listener = keyboard.Listener(on_press=on_press)
     listener.start()
 
     return listener, event, task
+
 
 def is_ddp_master(use_ddp: bool, rank: int):
     return (not use_ddp) or (use_ddp and (rank == 0))

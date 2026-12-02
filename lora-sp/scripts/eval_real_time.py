@@ -1,55 +1,60 @@
-import time
 import logging
-from pprint import pformat
+import time
 from pathlib import Path
+from pprint import pformat
 
 import matplotlib.pyplot as plt
-from termcolor import colored
 import torch
-
 from common.constants import GRIPPER_EFFORT
-from common.robot_devices.robot_utils import read_end_pose_msg, ctrl_end_pose, read_joint_msg, set_zero_configuration
-from common.utils.utils import (
-    load_buffer,
-    get_current_action,
-    random_piper_action,
-    random_piper_image,
-    plot_trajectory,
-    pretty_plot,
-    log_time,
-    init_devices,
-    get_safe_torch_device,
-    init_logging,
-    format_big_number,
-    init_keyboard_listener
-)
-from configs.eval_real_time_ours import EvalRealTimeOursPipelineConfig
-
-from common.utils.random_utils import set_seed
-from configs import parser
-
-from common.policies.factory import make_policy, wrap_policy
-
 from common.datasets.lerobot_dataset import LeRobotDatasetMetadata
 from common.policies.extensions import ExtendedConfig
-from common.policies.lora_msp import LoraMSPConfig
+from common.policies.factory import make_policy, wrap_policy
 from common.policies.lora_moe import LoraMoELinear
+from common.policies.lora_msp import LoraMSPConfig
+from common.robot_devices.robot_utils import (
+    ctrl_end_pose,
+    read_end_pose_msg,
+    read_joint_msg,
+    set_zero_configuration,
+)
+from common.utils.random_utils import set_seed
+from common.utils.utils import (
+    format_big_number,
+    get_current_action,
+    get_safe_torch_device,
+    init_devices,
+    init_keyboard_listener,
+    init_logging,
+    load_buffer,
+    log_time,
+    plot_trajectory,
+    pretty_plot,
+    random_piper_action,
+    random_piper_image,
+)
+from configs import parser
+from configs.eval_real_time_ours import EvalRealTimeOursPipelineConfig
+from termcolor import colored
 
 
-def create_batch(piper, table_rs_cam, wrist_rs_cam, use_devices, task, use_end_pose: bool = True):
+def create_batch(
+    piper, table_rs_cam, wrist_rs_cam, use_devices, task, use_end_pose: bool = True
+):
     if use_devices:
         return {
-            'observation.state': read_end_pose_msg(piper) if use_end_pose else read_joint_msg(piper),
-            'observation.images.table': table_rs_cam.image_for_inference(),
-            'observation.images.wrist': wrist_rs_cam.image_for_inference(),
-            'task': [task],
+            "observation.state": read_end_pose_msg(piper)
+            if use_end_pose
+            else read_joint_msg(piper),
+            "observation.images.table": table_rs_cam.image_for_inference(),
+            "observation.images.wrist": wrist_rs_cam.image_for_inference(),
+            "task": [task],
         }
     else:
         return {
-            'observation.state': random_piper_action(),
-            'observation.images.table': random_piper_image(),
-            'observation.images.wrist': random_piper_image(),
-            'task': [task],
+            "observation.state": random_piper_action(),
+            "observation.images.table": random_piper_image(),
+            "observation.images.wrist": random_piper_image(),
+            "task": [task],
         }
 
 
@@ -59,7 +64,7 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
     # HYPERPARAMETERS FOR DEBUGGING
     # ---------------------------------------------------------
     cfg.method = ExtendedConfig()
-    cfg.method.core = 'lora_msp'
+    cfg.method.core = "lora_msp"
     cfg.method.lora_cfg = LoraMSPConfig(
         r=32,
         alpha=64,
@@ -70,11 +75,11 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
         use_modular_loss=False,
         use_id_loss=False,
         router_projection=True,
-        routing='top1'
+        routing="top1",
     )
     cfg.method.target_keywords = ["all-linear"]
     cfg.method.adapter_file_path = [
-        '/result/pi0_test/checkpoints/000001/pretrained_model/adapters.safetensors'
+        "/result/pi0_test/checkpoints/000001/pretrained_model/adapters.safetensors"
     ]
     cfg.method.is_train = False
 
@@ -83,9 +88,9 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
     ###############
     if cfg.use_devices:
         piper, cam = init_devices(cfg)
-        wrist_rs_cam = cam['wrist_rs_cam']
-        exo_rs_cam = cam['exo_rs_cam']
-        table_rs_cam = cam['table_rs_cam']
+        wrist_rs_cam = cam["wrist_rs_cam"]
+        exo_rs_cam = cam["exo_rs_cam"]
+        table_rs_cam = cam["table_rs_cam"]
 
         listener, event, task = init_keyboard_listener()
 
@@ -95,12 +100,12 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
         exo_rs_cam = None
         table_rs_cam = None
 
-        listener, event, task = None, None, None
+        _listener, event, task = None, None, None
 
     logging.info(pformat(cfg.to_dict()))
-    #cfg.target_keywords = ['q_proj', 'k_proj', 'v_proj']
-    cfg.target_keywords =["linear", "mlp", "proj"]
-    cfg.task = 'open the pot'
+    # cfg.target_keywords = ['q_proj', 'k_proj', 'v_proj']
+    cfg.target_keywords = ["linear", "mlp", "proj"]
+    cfg.task = "open the pot"
 
     device = get_safe_torch_device(cfg.policy.device, log=True)
     torch.backends.cudnn.benchmark = True
@@ -108,20 +113,28 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
     if cfg.seed is not None:
         set_seed(cfg.seed)
 
-    logging.info(colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}")
+    logging.info(
+        colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}"
+    )
 
     ###############
     # LOAD DATASET
     ###############
     logging.info("Creating dataset")
     train_dataset_meta = LeRobotDatasetMetadata(
-        cfg.train_dataset.repo_id, cfg.train_dataset.root, revision=cfg.train_dataset.revision
+        cfg.train_dataset.repo_id,
+        cfg.train_dataset.root,
+        revision=cfg.train_dataset.revision,
     )
 
     logging.info("Making policy.")
 
-    pretrained_path = Path(cfg.policy.pretrained_path) if cfg.policy and cfg.policy.pretrained_path else None
-    adapter_path = Path(cfg.adapter_path) if cfg.adapter_path else None
+    (
+        Path(cfg.policy.pretrained_path)
+        if cfg.policy and cfg.policy.pretrained_path
+        else None
+    )
+    Path(cfg.adapter_path) if cfg.adapter_path else None
 
     ###############
     # MAKE POLICY
@@ -132,10 +145,10 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
     )
 
     policy, res = wrap_policy(
-        policy = policy,
-        cfg = cfg.method,
-        is_master = True,
-        device = device,
+        policy=policy,
+        cfg=cfg.method,
+        is_master=True,
+        device=device,
     )
     logging.info(res)
 
@@ -145,7 +158,9 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
     step = 0
     num_total_params = sum(p.numel() for p in policy.parameters())
 
-    logging.info(colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}")
+    logging.info(
+        colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}"
+    )
     logging.info(f"{num_total_params=} ({format_big_number(num_total_params)})")
 
     if cfg.use_devices:
@@ -162,7 +177,7 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
     action_pred_list = []
 
     fig_2d, ax_2d = plt.subplots(4, 2, figsize=[25, 15])
-    fig_3d, ax_3d = plt.subplots(subplot_kw={'projection': '3d'}, figsize=[25, 15])
+    fig_3d, ax_3d = plt.subplots(subplot_kw={"projection": "3d"}, figsize=[25, 15])
 
     ###############
     # EVAL LOOP
@@ -174,69 +189,76 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
         if cfg.use_devices and event["stop recording"]:
             set_zero_configuration(piper)
             time.sleep(1)
-            logging.info('EMERGENCY STOP... RESTARTING...')
+            logging.info("EMERGENCY STOP... RESTARTING...")
             policy.reset()
-            event['stop recording'] = False
+            event["stop recording"] = False
             continue
 
-        if cfg.use_devices and task['task1 : open the pot']:
+        if cfg.use_devices and task["task1 : open the pot"]:
             set_zero_configuration(piper)
 
             stt = read_end_pose_msg(piper)
             end_pose_data = stt[0][:6].tolist()
             gripper_data = [torch.tensor(60000), GRIPPER_EFFORT]
-            ctrl_end_pose(piper, end_pose_data, gripper_data) if piper is not None else None
-            print('gripper open')
+            ctrl_end_pose(
+                piper, end_pose_data, gripper_data
+            ) if piper is not None else None
+            print("gripper open")
 
             time.sleep(3)
             cfg.task = "open the pot"
             logging.info(cfg.task)
             policy.reset()
-            task['task1 : open the pot'] = False
+            task["task1 : open the pot"] = False
             continue
-        if cfg.use_devices and task['task2 : pour the block']:
+        if cfg.use_devices and task["task2 : pour the block"]:
             set_zero_configuration(piper)
 
             stt = read_end_pose_msg(piper)
             end_pose_data = stt[0][:6].tolist()
             gripper_data = [torch.tensor(60000), GRIPPER_EFFORT]
-            ctrl_end_pose(piper, end_pose_data, gripper_data) if piper is not None else None
-            print('gripper open')
+            ctrl_end_pose(
+                piper, end_pose_data, gripper_data
+            ) if piper is not None else None
+            print("gripper open")
 
             time.sleep(3)
             cfg.task = "pour the block into the basket"
             logging.info(cfg.task)
             policy.reset()
-            task['task2 : pour the block'] = False
+            task["task2 : pour the block"] = False
             continue
-        if cfg.use_devices and task['task3 : push the button']:
+        if cfg.use_devices and task["task3 : push the button"]:
             set_zero_configuration(piper)
             time.sleep(3)
             cfg.task = "push the button"
             logging.info(cfg.task)
             policy.reset()
-            task['task3 : push the button'] = False
+            task["task3 : push the button"] = False
             continue
-        if cfg.use_devices and task['task4 : pick and place']:
+        if cfg.use_devices and task["task4 : pick and place"]:
             set_zero_configuration(piper)
 
             stt = read_end_pose_msg(piper)
             end_pose_data = stt[0][:6].tolist()
             gripper_data = [torch.tensor(60000), GRIPPER_EFFORT]
-            ctrl_end_pose(piper, end_pose_data, gripper_data) if piper is not None else None
-            print('gripper open')
+            ctrl_end_pose(
+                piper, end_pose_data, gripper_data
+            ) if piper is not None else None
+            print("gripper open")
 
             time.sleep(3)
             cfg.task = "pick and place the grape in the basket"
             logging.info(cfg.task)
             policy.reset()
-            task['task4 : pick and place'] = False
+            task["task4 : pick and place"] = False
             continue
 
-            #
         # create batch
         print(cfg.task)
-        batch = create_batch(piper, table_rs_cam, wrist_rs_cam, cfg.use_devices, cfg.task)
+        batch = create_batch(
+            piper, table_rs_cam, wrist_rs_cam, cfg.use_devices, cfg.task
+        )
         t_create_batch = log_time()
 
         for key in batch:
@@ -287,7 +309,9 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
         ###############
 
         # log data
-        action_pred_list.append(action_pred.cpu() if isinstance(action_pred, torch.Tensor) else action_pred)
+        action_pred_list.append(
+            action_pred.cpu() if isinstance(action_pred, torch.Tensor) else action_pred
+        )
 
         step += 1
         time.sleep(0.2)
@@ -305,13 +329,12 @@ def eval_real_time(cfg: EvalRealTimeOursPipelineConfig):
 
         if step > cfg.max_steps:
             break
-        pass
 
     plot_trajectory(ax_2d, action_pred_list)
-    pretty_plot(fig_2d, ax_2d, title='2d traj')
+    pretty_plot(fig_2d, ax_2d, title="2d traj")
 
-    plot_trajectory(ax_3d, action_pred_list, projection='3d')
-    pretty_plot(fig_3d, ax_3d, title='3d traj')
+    plot_trajectory(ax_3d, action_pred_list, projection="3d")
+    pretty_plot(fig_3d, ax_3d, title="3d traj")
 
     fig_2d.show()
     fig_3d.show()

@@ -1,9 +1,10 @@
+import numpy as np
 import torch
 from lerobot.datasets.lerobot_dataset import LeRobotDatasetMetadata
-from lerobot.policies.smolvla import SmolVLAPolicy
 from lerobot.policies import make_pre_post_processors
+from lerobot.policies.smolvla import SmolVLAPolicy
 from lerobot.policies.utils import build_inference_frame, make_robot_action
-import numpy as np
+
 device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 model_id = "lerobot/smolvla_base"
 
@@ -17,7 +18,7 @@ ds_features = dataset_meta.features
 preprocess, postprocess = make_pre_post_processors(
     policy.config,
     dataset_stats=dataset_meta.stats,
-    preprocessor_overrides={"device_processor": {"device": str(device)}}
+    preprocessor_overrides={"device_processor": {"device": str(device)}},
 )
 
 # Inputs
@@ -26,7 +27,7 @@ state_names = ds_features["observation.state"]["names"]
 observation = {name: 0.0 for name in state_names}
 print("State dimensions:", state_names)
 
-for key, feature in ds_features.items():
+for key in ds_features:
     if key.startswith("observation.images."):
         camera_name = key.removeprefix("observation.images.")
         observation[camera_name] = np.random.randint(
@@ -62,9 +63,12 @@ from peft import LoraConfig, get_peft_model
 
 # Define LoRA parameters
 peft_config = LoraConfig(
-    r=8,                           # Low rank matrix dimension
-    lora_alpha=16,                 # Scaling factor
-    target_modules=["q_proj", "v_proj"], # Apply to attention projections inside SmolVLA
+    r=8,  # Low rank matrix dimension
+    lora_alpha=16,  # Scaling factor
+    target_modules=[
+        "q_proj",
+        "v_proj",
+    ],  # Apply to attention projections inside SmolVLA
     lora_dropout=0.05,
     bias="none",
 )

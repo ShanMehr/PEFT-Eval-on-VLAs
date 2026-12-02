@@ -18,17 +18,17 @@ import os
 import re
 from glob import glob
 from pathlib import Path
-from typing import Optional, Tuple
 
 import numpy as np
+from common.constants import PRETRAINED_MODEL_DIR
+from configs.train import TrainPipelineConfig
 from huggingface_hub.constants import SAFETENSORS_SINGLE_FILE
 from termcolor import colored
 
-from common.constants import PRETRAINED_MODEL_DIR
-from configs.train import TrainPipelineConfig
 
-
-def cfg_to_group(cfg: TrainPipelineConfig, return_list: bool = False) -> list[str] | str:
+def cfg_to_group(
+    cfg: TrainPipelineConfig, return_list: bool = False
+) -> list[str] | str:
     """Return a group name for logging. Optionally returns group name as list."""
     lst = [
         f"policy:{cfg.policy.type}",
@@ -91,10 +91,14 @@ class WandBLogger:
             # TODO(rcadene): split train and eval, and run async eval with job_type="eval"
             job_type="train_eval",
             resume="must" if cfg.resume else None,
-            mode=self.cfg.mode if self.cfg.mode in ["online", "offline", "disabled"] else "online",
+            mode=self.cfg.mode
+            if self.cfg.mode in ["online", "offline", "disabled"]
+            else "online",
         )
         print(colored("Logs will be synced with wandb.", "blue", attrs=["bold"]))
-        logging.info(f"Track this run --> {colored(wandb.run.get_url(), 'yellow', attrs=['bold'])}")
+        logging.info(
+            f"Track this run --> {colored(wandb.run.get_url(), 'yellow', attrs=['bold'])}"
+        )
         self._wandb = wandb
 
     def log_policy(self, checkpoint_dir: Path):
@@ -106,7 +110,9 @@ class WandBLogger:
         artifact_name = f"{self._group}-{step_id}"
         artifact_name = get_safe_wandb_artifact_name(artifact_name)
         artifact = self._wandb.Artifact(artifact_name, type="model")
-        artifact.add_file(checkpoint_dir / PRETRAINED_MODEL_DIR / SAFETENSORS_SINGLE_FILE)
+        artifact.add_file(
+            checkpoint_dir / PRETRAINED_MODEL_DIR / SAFETENSORS_SINGLE_FILE
+        )
         self._wandb.log_artifact(artifact)
 
     def log_dict(self, d: dict, step: int, mode: str = "train"):
@@ -124,6 +130,7 @@ class WandBLogger:
             arr = None
             try:
                 import torch  # type: ignore
+
                 if isinstance(v, torch.Tensor):
                     if v.numel() == 1:
                         processed[k] = v.item()
@@ -135,16 +142,21 @@ class WandBLogger:
             if arr is None:
                 try:
                     import numpy as np  # type: ignore
+
                     if isinstance(v, np.ndarray):
                         arr = v
                 except Exception:
                     pass
 
-            if arr is None and isinstance(v, (list, tuple)) and len(v) > 0 and all(
-                isinstance(x, (int, float)) for x in v
+            if (
+                arr is None
+                and isinstance(v, (list, tuple))
+                and len(v) > 0
+                and all(isinstance(x, (int, float)) for x in v)
             ):
                 try:
                     import numpy as np  # type: ignore
+
                     arr = np.asarray(v)
                 except Exception:
                     arr = None
@@ -152,6 +164,7 @@ class WandBLogger:
             if arr is not None:
                 try:
                     import numpy as np  # type: ignore
+
                     processed[f"{k}_mean"] = float(np.mean(arr))
                     processed[f"{k}_std"] = float(np.std(arr))
                     processed[f"{k}_min"] = float(np.min(arr))
@@ -174,17 +187,17 @@ class WandBLogger:
         values: np.ndarray,
         step: int,
         mode: str = "k_dist",
-        title: Optional[str] = None,
+        title: str | None = None,
     ):
         self._wandb.log({f"{mode}/{title}": self._wandb.Histogram(values)}, step=step)
 
     def log_bar(
         self,
         values: np.ndarray,
-        column_name: Tuple[str, str],
+        column_name: tuple[str, str],
         step: int,
         mode: str = "k_dist",
-        title: Optional[str] = None,
+        title: str | None = None,
     ):
         x_axis, y_axis = column_name
         table = self._wandb.Table(columns=[x_axis, y_axis])
@@ -192,7 +205,6 @@ class WandBLogger:
             table.add_data(str(idx), float(val))
         line_plot = self._wandb.plot.bar(table, x_axis, y_axis, title=title)
         self._wandb.log({f"{mode}/{title}": line_plot}, step=step)
-
 
     def log_video(self, video_path: str, step: int, mode: str = "train"):
         if mode not in {"train", "eval"}:

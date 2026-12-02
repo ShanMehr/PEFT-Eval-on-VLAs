@@ -1,20 +1,20 @@
 from __future__ import annotations
 
 import math
+
 import torch
-import torch.nn as nn
+from torch import nn
 
-__all__ = ["compute_param_norm", "compute_grad_norm"]
+__all__ = ["compute_grad_norm", "compute_param_norm"]
 
-from torch import Tensor
 import torch.nn.functional as F
-
 from common.utils.utils import get_safe_dtype
-
+from torch import Tensor
 
 # ---------------------------------------------------------
 # Freezing helpers
 # ---------------------------------------------------------
+
 
 def freeze_non_adapters(model: nn.Module) -> None:
     """Freeze all parameters except those recorded in ``_adapter_param_names``."""
@@ -22,9 +22,11 @@ def freeze_non_adapters(model: nn.Module) -> None:
     for n, p in model.named_parameters():
         p.requires_grad = n in keep
 
+
 # ---------------------------------------------------------
 #  Parameter, Gradient norm helper
 # ---------------------------------------------------------
+
 
 def compute_param_norm(model: nn.Module, only_trainable: bool = True) -> float:
     """Return global L2 norm of model parameters.
@@ -37,7 +39,7 @@ def compute_param_norm(model: nn.Module, only_trainable: bool = True) -> float:
     for p in model.parameters():
         if (not only_trainable) or p.requires_grad:
             total += p.detach().pow(2).sum().item()
-    return total ** 0.5
+    return total**0.5
 
 
 def compute_grad_norm(model: nn.Module, only_trainable: bool = True) -> float:
@@ -51,11 +53,15 @@ def compute_grad_norm(model: nn.Module, only_trainable: bool = True) -> float:
     for p in model.parameters():
         if ((not only_trainable) or p.requires_grad) and (p.grad is not None):
             total += p.grad.detach().pow(2).sum().item()
-    return total ** 0.5
+    return total**0.5
 
 
 def create_sinusoidal_pos_embedding(
-    time: torch.tensor, dimension: int, min_period: float, max_period: float, device="cpu"
+    time: torch.tensor,
+    dimension: int,
+    min_period: float,
+    max_period: float,
+    device="cpu",
 ) -> Tensor:
     """Computes sine-cosine positional embedding vectors for scalar positions."""
     if dimension % 2 != 0:
@@ -129,6 +135,7 @@ def resize_with_pad(img, width, height, pad_value=-1):
     padded_img = F.pad(resized_img, (pad_width, 0, pad_height, 0), value=pad_value)
     return padded_img
 
+
 def pad_vector(vector, new_dim):
     """Can be (batch_size x sequence_length x features_dimension)
     or (batch_size x features_dimension)
@@ -168,7 +175,9 @@ def aloha_gripper_to_angular(value):
 
     # This is the inverse of the angular to linear transformation inside the Interbotix code.
     def linear_to_radian(linear_position, arm_length, horn_radius):
-        value = (horn_radius**2 + linear_position**2 - arm_length**2) / (2 * horn_radius * linear_position)
+        value = (horn_radius**2 + linear_position**2 - arm_length**2) / (
+            2 * horn_radius * linear_position
+        )
         return safe_arcsin(value)
 
     # The constants are taken from the Interbotix code.

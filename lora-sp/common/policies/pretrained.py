@@ -15,20 +15,21 @@ import abc
 import logging
 import os
 from pathlib import Path
-from typing import Type, TypeVar, Optional, List
+from typing import Self, TypeVar
 
 import packaging
 import safetensors
+import torch
+from configs.policies import PreTrainedConfig
 from huggingface_hub import hf_hub_download
 from huggingface_hub.constants import SAFETENSORS_SINGLE_FILE
 from huggingface_hub.errors import HfHubHTTPError
 from safetensors.torch import load_model as load_model_as_safetensor
 from safetensors.torch import save_model as save_model_as_safetensor
-import torch
 from torch import Tensor, nn
 from transformers import PreTrainedModel as HFPreTrainedModel
 
-from common.constants import OBS_ROBOT, ACTION
+from common.constants import ACTION, OBS_ROBOT
 from common.policies.extensions import ExtendedConfig
 from common.policies.lora_ada import LoraADALinear
 from common.policies.lora_msp import LoraMSPLinear
@@ -36,14 +37,15 @@ from common.utils.hub import HubMixin
 from common.utils.model_utils import *
 from common.utils.model_utils import resize_with_pad
 from common.utils.moe_utils import compute_router_loss
-from configs.policies import PreTrainedConfig
 
 T = TypeVar("T", bound="PreTrainedPolicy")
+
 
 class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
     """
     Base class for policy models.
     """
+
     config_class: None
     name: None
 
@@ -72,11 +74,13 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
         model_to_save = self.module if hasattr(self, "module") else self
 
         # Always save the full model for safety / exact resume.
-        save_model_as_safetensor(model_to_save, str(save_directory / SAFETENSORS_SINGLE_FILE))
+        save_model_as_safetensor(
+            model_to_save, str(save_directory / SAFETENSORS_SINGLE_FILE)
+        )
 
     @classmethod
     def from_pretrained(
-        cls: Type[T],
+        cls,
         pretrained_name_or_path: str | Path,
         *,
         config: PreTrainedConfig | None = None,
@@ -89,7 +93,7 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
         revision: str | None = None,
         strict: bool = False,
         **kwargs,
-    ) -> T:
+    ) -> Self:
         """
         The policy is set in evaluation mode by default using `policy.eval()` (dropout modules are
         deactivated). To train it, you should first set it back in training mode with `policy.train()`.
@@ -117,7 +121,13 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
                 assert os.path.isfile(model_file)
                 model_is_safetensor = False
 
-            policy = cls._load_as_safetensor(instance, model_file, config.device, strict, model_is_safetensor=model_is_safetensor)
+            policy = cls._load_as_safetensor(
+                instance,
+                model_file,
+                config.device,
+                strict,
+                model_is_safetensor=model_is_safetensor,
+            )
         else:
             try:
                 model_file = hf_hub_download(
@@ -131,7 +141,9 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
                     token=token,
                     local_files_only=local_files_only,
                 )
-                policy = cls._load_as_safetensor(instance, model_file, config.device, strict)
+                policy = cls._load_as_safetensor(
+                    instance, model_file, config.device, strict
+                )
             except HfHubHTTPError as e:
                 raise FileNotFoundError(
                     f"{SAFETENSORS_SINGLE_FILE} not found on the HuggingFace Hub in {model_id}"
@@ -142,9 +154,18 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
         return policy
 
     @classmethod
-    def _load_as_safetensor(cls, model: T, model_file: str, map_location: str, strict: bool, model_is_safetensor: bool = True) -> T:
+    def _load_as_safetensor(
+        cls,
+        model: T,
+        model_file: str,
+        map_location: str,
+        strict: bool,
+        model_is_safetensor: bool = True,
+    ) -> T:
         if model_is_safetensor:
-            if packaging.version.parse(safetensors.__version__) < packaging.version.parse("0.4.3"):
+            if packaging.version.parse(
+                safetensors.__version__
+            ) < packaging.version.parse("0.4.3"):
                 load_model_as_safetensor(model, model_file, strict=strict)
                 if map_location != "cpu":
                     logging.warning(
@@ -155,7 +176,9 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
                     )
                     model.to(map_location)
             else:
-                safetensors.torch.load_model(model, model_file, strict=strict, device=map_location)
+                safetensors.torch.load_model(
+                    model, model_file, strict=strict, device=map_location
+                )
         else:
             state_dict = torch.load(model_file, map_location=map_location)
             model.load_state_dict(state_dict)
@@ -174,11 +197,11 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
         raise NotImplementedError
 
     def forward(
-            self,
-            batch: dict[str, Tensor],
-            noise=None,
-            time=None,
-            method: Optional[ExtendedConfig] = None,
+        self,
+        batch: dict[str, Tensor],
+        noise=None,
+        time=None,
+        method: ExtendedConfig | None = None,
     ) -> tuple[Tensor, dict[str, Tensor]]:
         if self.config.adapt_to_pi_aloha:
             batch[OBS_ROBOT] = self._pi_aloha_decode_state(batch[OBS_ROBOT])
@@ -194,7 +217,9 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
         actions_is_pad = batch.get("action_is_pad")
 
         loss_dict = {}
-        losses = self.model.forward(images, img_masks, lang_tokens, lang_masks, state, actions, noise, time)
+        losses = self.model.forward(
+            images, img_masks, lang_tokens, lang_masks, state, actions, noise, time
+        )
         loss_dict["losses_after_forward"] = losses.clone()
 
         if actions_is_pad is not None:
@@ -219,14 +244,14 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
         else:
             aux_loss = torch.tensor(0.0, device=loss.device, dtype=loss.dtype)
 
-        total_loss = loss+aux_loss
+        total_loss = loss + aux_loss
 
         return total_loss, loss_dict
 
     def _router_forward(
-            self,
-            aux_loss_cfg: dict,
-            loss_dict: dict,
+        self,
+        aux_loss_cfg: dict,
+        loss_dict: dict,
     ):
         lb_coeff = aux_loss_cfg.get("lb_coeff", 0.01)
         z_coeff = aux_loss_cfg.get("z_coeff", 1e-3)
@@ -236,7 +261,13 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
 
         lb_loss, z_loss, spec_loss, mod_loss, id_loss = compute_router_loss(self)
 
-        aux_loss = lb_coeff * lb_loss + z_coeff * z_loss + spec_coeff * spec_loss + mod_coeff * mod_loss + id_coeff * id_loss
+        aux_loss = (
+            lb_coeff * lb_loss
+            + z_coeff * z_loss
+            + spec_coeff * spec_loss
+            + mod_coeff * mod_loss
+            + id_coeff * id_loss
+        )
 
         loss_dict["router_balance_loss"] = lb_loss.item()
         loss_dict["router_z_loss"] = z_loss.item()
@@ -249,7 +280,7 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
 
     def _compute_orth_regu(self, regu_weight=0.1):
         # The function to compute orthongonal regularization for SVDLinear in `model`.
-        regu_loss, num_param = 0., 0
+        regu_loss, num_param = 0.0, 0
         for n, p in self.named_parameters():
             if "A" in n or "B" in n:
                 para_cov = p @ p.T if "A" in n else p.T @ p
@@ -317,12 +348,12 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
             action_grad_norm_sq += compute_grad_norm(m, only_trainable=True) ** 2
 
         metrics = {
-            "vision_param_norm": vision_param_norm_sq ** 0.5,
-            "vision_grad_norm": vision_grad_norm_sq ** 0.5,
-            "lang_param_norm": lang_param_norm_sq ** 0.5,
-            "lang_grad_norm": lang_grad_norm_sq ** 0.5,
-            "action_param_norm": action_param_norm_sq ** 0.5,
-            "action_grad_norm": action_grad_norm_sq ** 0.5,
+            "vision_param_norm": vision_param_norm_sq**0.5,
+            "vision_grad_norm": vision_grad_norm_sq**0.5,
+            "lang_param_norm": lang_param_norm_sq**0.5,
+            "lang_grad_norm": lang_grad_norm_sq**0.5,
+            "action_param_norm": action_param_norm_sq**0.5,
+            "action_grad_norm": action_grad_norm_sq**0.5,
         }
 
         return metrics
@@ -347,7 +378,9 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
         img_masks = []
 
         present_img_keys = [key for key in self.config.image_features if key in batch]
-        missing_img_keys = [key for key in self.config.image_features if key not in batch]
+        missing_img_keys = [
+            key for key in self.config.image_features if key not in batch
+        ]
 
         if len(present_img_keys) == 0:
             raise ValueError(
@@ -359,7 +392,9 @@ class PreTrainedPolicy(HubMixin, HFPreTrainedModel, abc.ABC):
             img = batch[key]
 
             if self.config.resize_imgs_with_padding is not None:
-                img = resize_with_pad(img, *self.config.resize_imgs_with_padding, pad_value=0)
+                img = resize_with_pad(
+                    img, *self.config.resize_imgs_with_padding, pad_value=0
+                )
 
             # Normalize from range [0,1] to [-1,1] as expacted by siglip
             img = img * 2.0 - 1.0
@@ -405,7 +440,9 @@ class PreTrainedFlowMatching(nn.Module):
             mean=0.0,
             std=1.0,
             size=shape,
-            dtype=self.sample_dtype if self.sample_dtype.is_floating_point else torch.bfloat16,
+            dtype=self.sample_dtype
+            if self.sample_dtype.is_floating_point
+            else torch.bfloat16,
             device=device,
         )
         return noise

@@ -1,59 +1,61 @@
-import logging
-import time
-import os
 import datetime
-from contextlib import nullcontext
-from pathlib import Path
-from pprint import pformat
-from typing import Any, List, Optional
 import gc
+import logging
+import os
+import time
+from contextlib import nullcontext
+from pprint import pformat
+from typing import Any
 
 # LoRA / Prefix / LoRA-MoE injection utilities
-
 import torch
-from termcolor import colored
-from torch.amp import GradScaler
-from torch.nn.parallel import DistributedDataParallel as DDP
-from torch.distributed.fsdp import FullyShardedDataParallel as FSDP, MixedPrecision, StateDictType
-
-from torch.optim import Optimizer
 import torch.distributed as dist
-
+from common.datasets.factory import make_dataset
 from common.datasets.make_dataloader import make_dataloader
-from common.policies.lora_ada import LoraADAConfig, RankAllocator
+from common.datasets.utils import cycle
+from common.optim.factory import make_optimizer_and_scheduler
 from common.policies.extensions import ExtendedConfig
-from common.policies.lora import LoraConfig
-from common.policies.lora_moe import LoraMoEConfig
-from common.policies.lora_msp import LoraMSPConfig, LoraMSPLinear
-from common.utils.train_utils import batch_to_device
-from common.utils.logging_utils import log_wandb_tracker, AverageMeter, MetricsTracker, log_wandb_k_dist, log_csv_k_dist
+from common.policies.factory import dist_policy, make_policy, wrap_policy
+from common.policies.lora_ada import LoraADAConfig, RankAllocator
+from common.policies.lora_msp import LoraMSPLinear
+from common.policies.pretrained import PreTrainedPolicy
+from common.policies.utils import get_device_from_parameters
+
+# adapter utils
+from common.utils.adapter_utils import save_adapters
+from common.utils.logging_utils import (
+    AverageMeter,
+    MetricsTracker,
+    log_csv_k_dist,
+    log_wandb_k_dist,
+    log_wandb_tracker,
+)
+from common.utils.model_utils import compute_param_norm
 from common.utils.random_utils import set_seed
 from common.utils.train_utils import (
+    batch_to_device,
     get_step_checkpoint_dir,
     load_training_state,
     save_checkpoint,
-    update_last_checkpoint,
     save_training_state,
+    update_last_checkpoint,
 )
-from common.utils.model_utils import compute_param_norm
 from common.utils.utils import (
     format_big_number,
     get_safe_torch_device,
     has_method,
     init_logging,
-    is_ddp_master
+    is_ddp_master,
 )
-# adapter utils
-from common.utils.adapter_utils import save_adapters
 from common.utils.wandb_utils import WandBLogger
 from configs import parser
 from configs.train import TrainPipelineConfig
-from common.policies.factory import make_policy, wrap_policy, dist_policy
-from common.policies.pretrained import PreTrainedPolicy
-from common.policies.utils import get_device_from_parameters
-from common.datasets.factory import make_dataset
-from common.datasets.utils import cycle
-from common.optim.factory import make_optimizer_and_scheduler
+from termcolor import colored
+from torch.amp import GradScaler
+from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
+from torch.distributed.fsdp import StateDictType
+from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.optim import Optimizer
 
 
 def update_policy(
@@ -66,15 +68,15 @@ def update_policy(
     lr_scheduler=None,
     use_amp: bool = False,
     lock=None,
-    method: Optional[ExtendedConfig] = None,
-    rank_allocator: Optional[RankAllocator] = None,
-    step: Optional[int] = None,
+    method: ExtendedConfig | None = None,
+    rank_allocator: RankAllocator | None = None,
+    step: int | None = None,
 ) -> tuple[MetricsTracker, dict]:
     start_time = time.perf_counter()
     device = get_device_from_parameters(policy)
     policy.train()
     with torch.autocast(device_type=device.type) if use_amp else nullcontext():
-        loss, output_dict = policy.forward(batch, method = method)
+        loss, output_dict = policy.forward(batch, method=method)
     grad_scaler.scale(loss).backward()
     # policy.clear_cache()
 
@@ -92,7 +94,7 @@ def update_policy(
     with lock if lock is not None else nullcontext():
         grad_scaler.step(optimizer)
     if rank_allocator is not None:
-        curr_rank, mask_threshold = rank_allocator.update_and_mask(policy, step)
+        _curr_rank, _mask_threshold = rank_allocator.update_and_mask(policy, step)
     # Updates the scale for next iteration.
     grad_scaler.update()
 
@@ -145,7 +147,7 @@ def test_policy(
     use_amp: bool = False,
     method: ExtendedConfig | None = None,
 ) -> tuple[MetricsTracker, dict]:
-    start_time = time.perf_counter()
+    time.perf_counter()
     device = get_device_from_parameters(policy)
     policy.eval()
     with torch.no_grad():
@@ -163,13 +165,22 @@ def train(cfg: TrainPipelineConfig):
     # Method configuration
     # ---------------------------------------------------------
     cfg.method = ExtendedConfig()
-    cfg.method.core = 'lora_ada'
+    cfg.method.core = "lora_ada"
     cfg.method.lora_cfg = LoraADAConfig(
         r=128,
         alpha=256,
         quantize=False,
     )
-    cfg.method.target_keywords = [".q_proj", ".k_proj", ".v_proj", ".o_proj", ".gate_proj", ".up_proj", ".down_proj", ".out_proj"]
+    cfg.method.target_keywords = [
+        ".q_proj",
+        ".k_proj",
+        ".v_proj",
+        ".o_proj",
+        ".gate_proj",
+        ".up_proj",
+        ".down_proj",
+        ".out_proj",
+    ]
     cfg.gradient_checkpointing = False
     cfg.method.aux_loss_cfg = {
         "lb_coeff": 1e-3,
@@ -180,7 +191,6 @@ def train(cfg: TrainPipelineConfig):
     }
 
     cfg.validate()
-
 
     # ---------------------------------------------------------
     # distributed mode flags
@@ -194,11 +204,15 @@ def train(cfg: TrainPipelineConfig):
     torch.backends.cuda.matmul.allow_tf32 = True
 
     if is_distributed:
-        if os.environ.get("LOCAL_RANK", -1) == -1:  # not called by torchrun, do not initialize dist.
+        if (
+            os.environ.get("LOCAL_RANK", -1) == -1
+        ):  # not called by torchrun, do not initialize dist.
             device, local_rank = torch.device("cuda"), 0  # single GPU
 
         if not dist.is_initialized():
-            dist.init_process_group(backend="nccl", timeout=datetime.timedelta(minutes=5))
+            dist.init_process_group(
+                backend="nccl", timeout=datetime.timedelta(minutes=5)
+            )
         local_rank = dist.get_rank()
         device = torch.device("cuda", local_rank)
         torch.cuda.set_device(device)  # needed!
@@ -228,27 +242,27 @@ def train(cfg: TrainPipelineConfig):
 
     if is_ddp_master(is_distributed, local_rank):
         logging.info("Creating policy")
-        
+
     policy = make_policy(
         cfg=cfg.policy,
-        ds_meta = train_dataset.meta,
+        ds_meta=train_dataset.meta,
     )
 
     policy, res = wrap_policy(
-        policy = policy,
-        cfg = cfg.method,
-        is_master = is_ddp_master(is_distributed, local_rank),
-        device = device,
+        policy=policy,
+        cfg=cfg.method,
+        is_master=is_ddp_master(is_distributed, local_rank),
+        device=device,
     )
     if is_ddp_master(is_distributed, local_rank):
         logging.info(res)
 
     policy_m, res = dist_policy(
-        policy = policy,
-        dist_mode = dist_mode,
-        is_distributed = dist.is_initialized() and dist.is_available(),
-        local_rank = local_rank,
-        device = device,
+        policy=policy,
+        dist_mode=dist_mode,
+        is_distributed=dist.is_initialized() and dist.is_available(),
+        local_rank=local_rank,
+        device=device,
     )
     if is_ddp_master(is_distributed, local_rank):
         logging.info(res)
@@ -262,9 +276,9 @@ def train(cfg: TrainPipelineConfig):
 
     if cfg.method.core == "lora_ada":
         rank_allocator = RankAllocator(
-            model = policy_m,
-            r = cfg.method.lora_cfg.r,
-            target_rank = cfg.method.lora_cfg.r // 4,
+            model=policy_m,
+            r=cfg.method.lora_cfg.r,
+            target_rank=cfg.method.lora_cfg.r // 4,
         )
         rank_allocator.set_total_step(cfg.steps)
     else:
@@ -272,18 +286,32 @@ def train(cfg: TrainPipelineConfig):
 
     if cfg.resume:
         logging.info(f"Resuming training from checkpoint: {cfg.checkpoint_path}")
-        step, optimizer, lr_scheduler = load_training_state(cfg.checkpoint_path, optimizer, lr_scheduler)
+        step, optimizer, lr_scheduler = load_training_state(
+            cfg.checkpoint_path, optimizer, lr_scheduler
+        )
 
-    num_learnable_params = sum(p.numel() for p in policy.parameters() if p.requires_grad)
+    num_learnable_params = sum(
+        p.numel() for p in policy.parameters() if p.requires_grad
+    )
     num_total_params = sum(p.numel() for p in policy.parameters())
-    learnable_params_proportion = 100.0 * (num_learnable_params / num_total_params) if num_total_params > 0 else 0.0
+    learnable_params_proportion = (
+        100.0 * (num_learnable_params / num_total_params)
+        if num_total_params > 0
+        else 0.0
+    )
 
     if is_ddp_master(is_distributed, local_rank):
-        logging.info(colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}")
+        logging.info(
+            colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}"
+        )
         logging.info(f"{cfg.steps=} ({format_big_number(cfg.steps)})")
-        logging.info(f"{train_dataset.num_frames=} ({format_big_number(train_dataset.num_frames)})")
+        logging.info(
+            f"{train_dataset.num_frames=} ({format_big_number(train_dataset.num_frames)})"
+        )
         logging.info(f"{train_dataset.num_episodes=}")
-        logging.info(f"{num_learnable_params=} ({format_big_number(num_learnable_params)})")
+        logging.info(
+            f"{num_learnable_params=} ({format_big_number(num_learnable_params)})"
+        )
         logging.info(f"{num_total_params=} ({format_big_number(num_total_params)})")
         logging.info(f"learnable_param_proportion={learnable_params_proportion:.2f}%")
         if wandb_logger:
@@ -330,7 +358,7 @@ def train(cfg: TrainPipelineConfig):
         train_dataset.num_frames,
         train_dataset.num_episodes,
         train_metrics,
-        initial_step=step
+        initial_step=step,
     )
 
     test_tracker = MetricsTracker(
@@ -361,7 +389,9 @@ def train(cfg: TrainPipelineConfig):
             if isinstance(batch[key], torch.Tensor):
                 batch[key] = batch[key].to(device, non_blocking=True)
 
-        if (cfg.method.core == 'lora_msp') and (cfg.method.lora_cfg.threshold_scheduling is not None):
+        if (cfg.method.core == "lora_msp") and (
+            cfg.method.lora_cfg.threshold_scheduling is not None
+        ):
             for m in policy.modules():
                 if isinstance(m, LoraMSPLinear):
                     m.set_threshold(step)
@@ -390,7 +420,11 @@ def train(cfg: TrainPipelineConfig):
         is_log_step = cfg.log_freq > 0 and step % cfg.log_freq == 0
         is_saving_step = step % cfg.save_freq == 0 or step == cfg.steps
         is_test_step = cfg.test_freq > 0 and step % cfg.test_freq == 0
-        is_k_plot_step = cfg.k_plot_freq > 0 and step % cfg.k_plot_freq == 0 and cfg.method.core in ['lora_msp', 'lora_ada']
+        is_k_plot_step = (
+            cfg.k_plot_freq > 0
+            and step % cfg.k_plot_freq == 0
+            and cfg.method.core in ["lora_msp", "lora_ada"]
+        )
 
         if is_log_step:
             if is_distributed and (dist.get_rank() != 0):
@@ -411,11 +445,15 @@ def train(cfg: TrainPipelineConfig):
         if cfg.save_checkpoint and is_saving_step:
             if isinstance(policy, FSDP):
                 with FSDP.state_dict_type(policy, StateDictType.FULL_STATE_DICT):
-                    full_state_dict = {k: v.cpu() for k, v in policy.state_dict().items()}
+                    full_state_dict = {
+                        k: v.cpu() for k, v in policy.state_dict().items()
+                    }
 
             if is_ddp_master(is_distributed, local_rank):
                 logging.info(f"Checkpoint policy after step {step}")
-                checkpoint_dir = get_step_checkpoint_dir(cfg.output_dir, cfg.steps, step)
+                checkpoint_dir = get_step_checkpoint_dir(
+                    cfg.output_dir, cfg.steps, step
+                )
 
                 if cfg.use_adapters:
                     # Save only adapter weights + training state to keep checkpoint light
@@ -425,10 +463,21 @@ def train(cfg: TrainPipelineConfig):
                     save_training_state(checkpoint_dir, step, optimizer, lr_scheduler)
                 elif not isinstance(policy, FSDP):
                     # Full model checkpoint
-                    save_checkpoint(checkpoint_dir, step, cfg, policy_m, optimizer, lr_scheduler)
+                    save_checkpoint(
+                        checkpoint_dir, step, cfg, policy_m, optimizer, lr_scheduler
+                    )
                 else:
                     assert isinstance(policy, FSDP)
-                    save_checkpoint(checkpoint_dir, step, cfg, policy_m, optimizer, lr_scheduler, is_sharded=True, state_dict=full_state_dict)
+                    save_checkpoint(
+                        checkpoint_dir,
+                        step,
+                        cfg,
+                        policy_m,
+                        optimizer,
+                        lr_scheduler,
+                        is_sharded=True,
+                        state_dict=full_state_dict,
+                    )
 
                     del full_state_dict
                     gc.collect()
@@ -455,7 +504,9 @@ def train(cfg: TrainPipelineConfig):
 
             if is_ddp_master(is_distributed, local_rank):
                 logging.info(test_tracker)
-                log_wandb_tracker(wandb_logger, test_tracker, output_dict, step, mode='eval')
+                log_wandb_tracker(
+                    wandb_logger, test_tracker, output_dict, step, mode="eval"
+                )
 
     logging.info("End of training")
     if is_distributed and dist.is_initialized():

@@ -7,11 +7,11 @@ This implementation prepends learnable key/value vectors to each transformer's
 attention mechanisms without wrapping individual attention modules.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, List, Tuple
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 __all__ = ["PrefixTuningConfig", "inject_prefix_tuning"]
 
@@ -19,20 +19,22 @@ __all__ = ["PrefixTuningConfig", "inject_prefix_tuning"]
 @dataclass
 class PrefixTuningConfig:
     num_virtual_tokens: int = 16  # prefix length
-    init_std: float = 0.02        # normal init std
+    init_std: float = 0.02  # normal init std
 
 
 class _PrefixEncoder(nn.Module):
     """Layer-wise learnable prefix key/value tensors."""
 
-    def __init__(self, n_layers: int, n_heads: int, head_dim: int, cfg: PrefixTuningConfig):
+    def __init__(
+        self, n_layers: int, n_heads: int, head_dim: int, cfg: PrefixTuningConfig
+    ):
         super().__init__()
         self.n_tokens = cfg.num_virtual_tokens
         shape = (n_layers, self.n_tokens, n_heads, head_dim)  # (L, T, H, D)
         self.key = nn.Parameter(torch.randn(shape) * cfg.init_std)
         self.value = nn.Parameter(torch.randn_like(self.key))
 
-    def forward(self, layer_idx: int, bsz: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, layer_idx: int, bsz: int) -> tuple[torch.Tensor, torch.Tensor]:
         # (T, H, D) → (B, H, T, D)
         k = self.key[layer_idx].unsqueeze(0).expand(bsz, -1, -1, -1)  # (B,T,H,D)
         v = self.value[layer_idx].unsqueeze(0).expand_as(k)
@@ -45,7 +47,8 @@ class _PrefixEncoder(nn.Module):
 # helpers
 # ---------------------------------------------------------
 
-def _find_attention_modules(model: nn.Module) -> List[nn.Module]:
+
+def _find_attention_modules(model: nn.Module) -> list[nn.Module]:
     attn_layers = []
     for m in model.modules():
         if hasattr(m, "num_heads") and hasattr(m, "bias_k"):
@@ -57,12 +60,13 @@ def _find_attention_modules(model: nn.Module) -> List[nn.Module]:
 # injection
 # ---------------------------------------------------------
 
+
 def inject_prefix_tuning(
     model: nn.Module,
     cfg: PrefixTuningConfig | None = None,
     *,
     target_keywords: Iterable[str] | None = None,  # kept for API compat, unused
-) -> Tuple[nn.Module, List[str]]:
+) -> tuple[nn.Module, list[str]]:
     cfg = cfg or PrefixTuningConfig()
 
     attn_layers = _find_attention_modules(model)
@@ -79,7 +83,9 @@ def inject_prefix_tuning(
 
     # register parameters for freezing / saving
     adapter_names = {f"prefix_encoder.{n}" for n, _ in prefix_enc.named_parameters()}
-    model._adapter_param_names = set(getattr(model, "_adapter_param_names", set())).union(adapter_names)
+    model._adapter_param_names = set(
+        getattr(model, "_adapter_param_names", set())
+    ).union(adapter_names)
 
     injected = []
     for idx, attn in enumerate(attn_layers):
@@ -90,14 +96,23 @@ def inject_prefix_tuning(
             k, v = prefix_enc(layer_idx, bsz)
 
             past_key = past_val = None
-            key_name = "past_key_value" if "past_key_value" in kwargs else "layer_past" if "layer_past" in kwargs else None
+            key_name = (
+                "past_key_value"
+                if "past_key_value" in kwargs
+                else "layer_past"
+                if "layer_past" in kwargs
+                else None
+            )
             if key_name and kwargs[key_name] is not None:
                 past_key, past_val = kwargs[key_name]
 
             if past_key is None:
                 new_past = (k, v)
             else:
-                new_past = (torch.cat([k, past_key], dim=2), torch.cat([v, past_val], dim=2))
+                new_past = (
+                    torch.cat([k, past_key], dim=2),
+                    torch.cat([v, past_val], dim=2),
+                )
 
             if key_name:
                 kwargs[key_name] = new_past  # type: ignore
@@ -108,4 +123,4 @@ def inject_prefix_tuning(
         attn.register_forward_pre_hook(_pre_hook, with_kwargs=True)
         injected.append(f"{attn.__class__.__name__}_{idx}")
 
-    return model, injected 
+    return model, injected

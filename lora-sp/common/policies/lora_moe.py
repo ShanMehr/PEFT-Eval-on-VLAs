@@ -1,34 +1,35 @@
 from __future__ import annotations
 
 import math
-import gc
 from dataclasses import dataclass
-from typing import Callable, Iterable, List, Tuple
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
-from common.policies.lora import LoraLinear, LoraConfig
+from common.policies.lora import LoraConfig, LoraLinear
 
 # ---------------------------------------------------------------------------
 # Config & Utilities
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class LoraMoEConfig(LoraConfig):
     layer_type: str = "lora_moe"
 
     num_experts: int = 4  # number of LoRA experts
-    routing: str = "weighted"   # "weighted", "top1", "top2"
+    routing: str = "weighted"  # "weighted", "top1", "top2"
 
     @property
     def scale(self) -> float:
         return self.alpha / self.r
 
+
 # ---------------------------------------------------------------------------
 # Mixture‑of‑LoRA Linear
 # ---------------------------------------------------------------------------
+
 
 class LoraMoELinear(LoraLinear):
     """A `nn.Linear` wrapped with *multiple* LoRA experts and a router.
@@ -54,15 +55,21 @@ class LoraMoELinear(LoraLinear):
             in_f, out_f = out_f, in_f
 
         # LoRA expert parameters – grouped tensors for efficiency
-        self.A = nn.Parameter(torch.zeros(cfg.num_experts, cfg.r, in_f, dtype=base.weight.dtype))  # (E, r, in)
-        self.B = nn.Parameter(torch.zeros(cfg.num_experts, out_f, cfg.r, dtype=base.weight.dtype))  # (E, out, r)
+        self.A = nn.Parameter(
+            torch.zeros(cfg.num_experts, cfg.r, in_f, dtype=base.weight.dtype)
+        )  # (E, r, in)
+        self.B = nn.Parameter(
+            torch.zeros(cfg.num_experts, out_f, cfg.r, dtype=base.weight.dtype)
+        )  # (E, out, r)
         # Init per LoRA paper
         nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))
         nn.init.zeros_(self.B)
 
         # Router (token‑wise gating)
         self.track_router_stats = False
-        self.router = nn.Linear(in_f, cfg.num_experts, bias=False, dtype=base.weight.dtype)
+        self.router = nn.Linear(
+            in_f, cfg.num_experts, bias=False, dtype=base.weight.dtype
+        )
         nn.init.kaiming_uniform_(self.router.weight, a=math.sqrt(5))
 
         self.dropout = nn.Dropout(cfg.dropout) if cfg.dropout > 0.0 else nn.Identity()
@@ -76,7 +83,9 @@ class LoraMoELinear(LoraLinear):
     # ---------------------------------------------------------
     # Expose base weight param
     # ---------------------------------------------------------
-    def _fill_cache(self, logits: torch.Tensor, gates: torch.Tensor, detach: bool = False):
+    def _fill_cache(
+        self, logits: torch.Tensor, gates: torch.Tensor, detach: bool = False
+    ):
         """Store tensors safely for DDP/checkpointing: keep only detached tensors separated from the graph."""
         if detach:
             self._last_router_logits = logits.detach().float()
@@ -115,7 +124,7 @@ class LoraMoELinear(LoraLinear):
             return
 
         z = torch.logsumexp(logits, dim=-1)  # (...)
-        loss = (z ** 2).mean()
+        loss = (z**2).mean()
 
         return loss
 
@@ -135,7 +144,7 @@ class LoraMoELinear(LoraLinear):
 
         return base_out + lora_mix
 
-    def _mask_gates(self, gates: torch.Tensor)-> torch.Tensor:
+    def _mask_gates(self, gates: torch.Tensor) -> torch.Tensor:
         if self.cfg.routing == "top1":
             _, top_idx = torch.topk(gates, k=1, dim=-1)  # (..., 1)
             mask = torch.zeros_like(gates).scatter_(-1, top_idx, 1.0)
@@ -151,7 +160,6 @@ class LoraMoELinear(LoraLinear):
     def _compute_lora_mix(self, x: torch.Tensor, gates: torch.Tensor) -> torch.Tensor:
         # Flatten leading dims for batched matmul
         leading_shape = x.shape[:-1]  # (...)
-        in_f = self.base.in_features
 
         A_t = self.A.transpose(-1, 1)  # (E, in, r)
         B_t = self.B.transpose(-1, 1)  # (E, r, out)
@@ -164,7 +172,9 @@ class LoraMoELinear(LoraLinear):
 
         # Restore leading shape
         out_f = self.base.out_features
-        lora_out = lora_out.transpose(1, 2).reshape(*leading_shape, self.cfg.num_experts, out_f)
+        lora_out = lora_out.transpose(1, 2).reshape(
+            *leading_shape, self.cfg.num_experts, out_f
+        )
 
         # Weighted sum over experts without einsum: (..., E, out)
         weighted = (gates * self.cfg.scale).unsqueeze(-1) * lora_out  # (..., E, out)
@@ -177,7 +187,7 @@ class LoraMoELinear(LoraLinear):
         name: str,
         state: dict[str, torch.Tensor],
         train_experts: bool = True,
-    ) -> Tuple[List[str | None], bool]:
+    ) -> tuple[list[str | None], bool]:
         A_key = f"{name}.A"
         B_key = f"{name}.B"
         router_key = f"{name}.router.weight"

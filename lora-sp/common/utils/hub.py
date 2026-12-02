@@ -14,7 +14,7 @@
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Type, TypeVar
+from typing import Any, Self, TypeVar
 
 from huggingface_hub import HfApi
 from huggingface_hub.utils import validate_hf_hub_args
@@ -69,7 +69,9 @@ class HubMixin:
         if push_to_hub:
             if repo_id is None:
                 repo_id = save_directory.name  # Defaults to `save_directory` name
-            return self.push_to_hub(repo_id=repo_id, card_kwargs=card_kwargs, **push_to_hub_kwargs)
+            return self.push_to_hub(
+                repo_id=repo_id, card_kwargs=card_kwargs, **push_to_hub_kwargs
+            )
         return None
 
     def _save_pretrained(self, save_directory: Path) -> None:
@@ -85,7 +87,7 @@ class HubMixin:
     @classmethod
     @validate_hf_hub_args
     def from_pretrained(
-        cls: Type[T],
+        cls,
         pretrained_name_or_path: str | Path,
         *,
         force_download: bool = False,
@@ -96,7 +98,7 @@ class HubMixin:
         local_files_only: bool = False,
         revision: str | None = None,
         **kwargs,
-    ) -> T:
+    ) -> Self:
         """
         Download the object from the Huggingface Hub and instantiate it.
 
@@ -175,7 +177,9 @@ class HubMixin:
             The url of the commit of your object in the given repository.
         """
         api = HfApi(token=token)
-        repo_id = api.create_repo(repo_id=repo_id, private=private, exist_ok=True).repo_id
+        repo_id = api.create_repo(
+            repo_id=repo_id, private=private, exist_ok=True
+        ).repo_id
 
         if commit_message is None:
             if "Policy" in self.__class__.__name__:

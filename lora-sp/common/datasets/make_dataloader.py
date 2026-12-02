@@ -1,13 +1,13 @@
 import torch
-from torch.utils.data.distributed import DistributedSampler
 from common.datasets.sampler import EpisodeAwareSampler
+from torch.utils.data.distributed import DistributedSampler
 
 
 def make_dataloader(cfg, dataset, device):
     if hasattr(cfg.policy, "drop_n_last_frames"):
         shuffle = False
         sampler = EpisodeAwareSampler(
-        dataset.episode_data_index,
+            dataset.episode_data_index,
             drop_n_last_frames=cfg.policy.drop_n_last_frames,
             shuffle=True,
         )
@@ -16,7 +16,9 @@ def make_dataloader(cfg, dataset, device):
         sampler = None
 
     if getattr(cfg, "dist_mode", "ddp") in ("ddp", "fsdp"):
-        sampler = DistributedSampler(dataset, shuffle=shuffle, seed=cfg.seed, drop_last=False)
+        sampler = DistributedSampler(
+            dataset, shuffle=shuffle, seed=cfg.seed, drop_last=False
+        )
         shuffle = False
 
     dataloader = torch.utils.data.DataLoader(

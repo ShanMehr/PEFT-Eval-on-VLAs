@@ -180,17 +180,23 @@ python scripts/train.py --config_path=configs/train.py \
 **Key configuration** in `scripts/train.py`:
 
 ```python
-cfg.method.core = 'lora_msp'          # LoRA-SP
+cfg.method.core = "lora_msp"  # LoRA-SP
 cfg.method.lora_cfg = LoraMSPConfig(
     r=128,
     alpha=256,
-    num_experts=128,                   # vector bank size = r
-    target_threshold_init=0.9,         # energy threshold η
-    use_spec_loss=True,                # spectral concentration loss
+    num_experts=128,  # vector bank size = r
+    target_threshold_init=0.9,  # energy threshold η
+    use_spec_loss=True,  # spectral concentration loss
 )
 cfg.method.target_keywords = [
-    ".q_proj", ".k_proj", ".v_proj", ".o_proj",
-    ".gate_proj", ".up_proj", ".down_proj", ".out_proj"
+    ".q_proj",
+    ".k_proj",
+    ".v_proj",
+    ".o_proj",
+    ".gate_proj",
+    ".up_proj",
+    ".down_proj",
+    ".out_proj",
 ]
 ```
 

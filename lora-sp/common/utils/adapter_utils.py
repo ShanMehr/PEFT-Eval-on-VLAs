@@ -1,25 +1,24 @@
 from __future__ import annotations
 
 import gc
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Tuple, Set, Iterable, Callable, List, Optional, Type
 
-import torch
-import torch.nn as nn
 import safetensors.torch as sft
-
-from common.policies.lora_ada import LoraADALinear
+import torch
 from common.policies.lora import LoraConfig, LoraLinear
+from common.policies.lora_ada import LoraADALinear
 from common.policies.lora_moe import LoraMoELinear
+from torch import nn
 
 __all__ = [
-    "match_name",
-    "get_parent",
-    "get_adapter_param_names",
     "collect_adapter_state_dict",
-    "save_adapters",
+    "get_adapter_param_names",
+    "get_parent",
     "load_adapters",
-    "load_adapters_as_expert"
+    "load_adapters_as_expert",
+    "match_name",
+    "save_adapters",
 ]
 
 from common.policies.lora_msp import LoraMSPLinear
@@ -30,14 +29,14 @@ def match_name(name: str, keywords: Iterable[str]) -> bool:
     return any(k in name for k in keywords)
 
 
-def get_parent(root: nn.Module, full_name: str) -> Tuple[nn.Module, str]:
+def get_parent(root: nn.Module, full_name: str) -> tuple[nn.Module, str]:
     parts = full_name.split(".")
     for p in parts[:-1]:
         root = getattr(root, p)
     return root, parts[-1]
 
 
-def get_adapter_param_names(model: torch.nn.Module) -> Set[str]:
+def get_adapter_param_names(model: torch.nn.Module) -> set[str]:
     """Return the set of parameter names that belong to adapters (recorded during injection)."""
     return set(getattr(model, "_adapter_param_names", set()))
 
@@ -46,7 +45,9 @@ def collect_adapter_state_dict(model: torch.nn.Module) -> dict[str, torch.Tensor
     """Gather a state_dict containing only adapter parameters."""
     names = get_adapter_param_names(model)
     if not names:
-        raise ValueError("Model has no registered adapter parameters. Did you inject adapters?")
+        raise ValueError(
+            "Model has no registered adapter parameters. Did you inject adapters?"
+        )
     full_state = model.state_dict()
     return {k: v.detach().cpu() for k, v in full_state.items() if k in names}
 
@@ -64,7 +65,7 @@ def load_adapters(
     adapters_file: str | Path,
     *,
     device: str | torch.device = "cpu",
-) -> Tuple[list[str], nn.Module]:
+) -> tuple[list[str], nn.Module]:
     """Load adapter weights from *adapters_file* into *model*.
 
     Returns missing_keys, unexpected_keys from `load_state_dict` for inspection.
@@ -78,10 +79,10 @@ def load_adapters(
 
 
 def load_adapters_as_expert(
-        model: nn.Module,
-        adapter_files: List[str | Path],
-        device: str | torch.device = "cpu",
-) -> Optional[List[str]]:
+    model: nn.Module,
+    adapter_files: list[str | Path],
+    device: str | torch.device = "cpu",
+) -> list[str] | None:
     res = []
     for expert_id, adapter_file in enumerate(adapter_files):
         # Load pretrained LoRA adapter state
@@ -92,14 +93,14 @@ def load_adapters_as_expert(
         used_keys = []
 
         for name, module in model.named_modules():
-           if isinstance(module, LoraLinear):
-               missing, found = module.load_adapter_as_expert(name, state, expert_id)
-               missing_keys += missing
-               if found:
-                   used_keys += [f"{name}.A", f"{name}.B"]
-                   replaced += 1
+            if isinstance(module, LoraLinear):
+                missing, found = module.load_adapter_as_expert(name, state, expert_id)
+                missing_keys += missing
+                if found:
+                    used_keys += [f"{name}.A", f"{name}.B"]
+                    replaced += 1
 
-        unexpected_keys = [k for k in state.keys() if k not in used_keys]
+        unexpected_keys = [k for k in state if k not in used_keys]
 
         if missing_keys:
             print(f"[WARN] Missing keys: {missing_keys}")
@@ -109,10 +110,12 @@ def load_adapters_as_expert(
         if replaced == 0:
             raise Exception("No matching LoRA modules found in state_dict!")
         else:
-            res += [f"[INFO] Successfully injected LoRA into {replaced} LoraLinear layers in {adapter_file}."]
+            res += [
+                f"[INFO] Successfully injected LoRA into {replaced} LoraLinear layers in {adapter_file}."
+            ]
 
     gc.collect()
-    if device != torch.device('cpu'):
+    if device != torch.device("cpu"):
         torch.cuda.empty_cache()
 
     return res
@@ -123,11 +126,11 @@ def inject_adapters(
     cfg: LoraConfig | None = None,
     target_keywords: Iterable[str] | None = None,
     filter_fn: Callable[[str, nn.Module], bool] | None = None,
-) -> Tuple[nn.Module, List[str]]:
+) -> tuple[nn.Module, list[str]]:
     assert isinstance(cfg, LoraConfig)
     device = model.device
 
-    def _map_lora(layer_type: str) -> Type[LoraLinear]:
+    def _map_lora(layer_type: str) -> type[LoraLinear]:
         if layer_type == "lora":
             return LoraLinear
         elif layer_type == "lora_moe":
@@ -143,8 +146,11 @@ def inject_adapters(
 
     # Special-case keyword to adapt every linear layer regardless of name
     if target_keywords and (
-            (isinstance(target_keywords, (list, tuple, set)) and "all-linear" in target_keywords)
-            or (isinstance(target_keywords, str) and target_keywords == "all-linear")
+        (
+            isinstance(target_keywords, (list, tuple, set))
+            and "all-linear" in target_keywords
+        )
+        or (isinstance(target_keywords, str) and target_keywords == "all-linear")
     ):
         target_keywords = None
 
@@ -171,15 +177,16 @@ def inject_adapters(
         raise RuntimeError("No linear layers matched for LoRA injection.")
 
     gc.collect()
-    if device != torch.device('cpu'):
+    if device != torch.device("cpu"):
         torch.cuda.empty_cache()
 
     return model, wrapped
 
+
 def _inject_layers(
     model: PreTrainedPolicy,
     cfg: LoraConfig,
-    layer_cls: Type[LoraLinear],
+    layer_cls: type[LoraLinear],
     target_keywords: Iterable[str] | None = None,
     filter_fn: Callable[[str, nn.Module], bool] | None = None,
 ):
@@ -200,9 +207,10 @@ def _inject_layers(
 
     return wrapped
 
+
 def load_adapters_as_moe(
     model: PreTrainedPolicy,
-    adapter_file_path: List[str],
+    adapter_file_path: list[str],
     device: str | torch.device = "cpu",
 ):
     adapter_file = adapter_file_path[0]
@@ -215,14 +223,14 @@ def load_adapters_as_moe(
     used_keys = []
 
     for name, module in model.named_modules():
-       if isinstance(module, LoraLinear):
-           missing, found = module.load_adapter_as_moe(name, state)
-           missing_keys += missing
-           if found:
-               used_keys += [f"{name}.A", f"{name}.B", f"{name}.router.weight"]
-               replaced += 1
+        if isinstance(module, LoraLinear):
+            missing, found = module.load_adapter_as_moe(name, state)
+            missing_keys += missing
+            if found:
+                used_keys += [f"{name}.A", f"{name}.B", f"{name}.router.weight"]
+                replaced += 1
 
-    unexpected_keys = [k for k in state.keys() if k not in used_keys]
+    unexpected_keys = [k for k in state if k not in used_keys]
 
     if missing_keys:
         print(f"[WARN] Missing keys: {missing_keys}")
@@ -232,19 +240,22 @@ def load_adapters_as_moe(
     if replaced == 0:
         raise Exception("No matching LoRA modules found in state_dict!")
     else:
-        res += [f"[INFO] Successfully injected LoRA into {replaced} LoraLinear layers in {adapter_file}."]
+        res += [
+            f"[INFO] Successfully injected LoRA into {replaced} LoraLinear layers in {adapter_file}."
+        ]
 
     gc.collect()
-    if device != torch.device('cpu'):
+    if device != torch.device("cpu"):
         torch.cuda.empty_cache()
 
     return res
 
-def get_adapter_names(layer_cls: Type[LoraLinear]) -> List[str]:
+
+def get_adapter_names(layer_cls: type[LoraLinear]) -> list[str]:
     if layer_cls is LoraLinear:
         return ["A", "B"]
     elif layer_cls is LoraMSPLinear:
-        return ["A", "B", "router.weight","router_proj"]
+        return ["A", "B", "router.weight", "router_proj"]
     elif layer_cls is LoraMoELinear:
         return ["A", "B", "router.weight"]
     elif layer_cls is LoraADALinear:

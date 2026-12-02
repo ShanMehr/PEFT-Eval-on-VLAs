@@ -1,16 +1,13 @@
-from dataclasses import dataclass
-from typing import Optional, Dict, Callable, Iterable, Tuple, List
-
 import math
-
-import matplotlib.pyplot as plt
+from dataclasses import dataclass
 
 import torch
 import torch.distributed as dist
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 from common.policies.lora import LoraConfig, LoraLinear
+
 
 @dataclass
 class LoraMSPConfig(LoraConfig):
@@ -19,8 +16,8 @@ class LoraMSPConfig(LoraConfig):
 
     target_threshold: float = 0.9
     target_threshold_init: float = 0.9
-    target_threshold_end: Optional[float] = None
-    threshold_scheduling: Optional[str] = None
+    target_threshold_end: float | None = None
+    threshold_scheduling: str | None = None
     max_threshold_step: float = 0.2
 
     use_spec_loss: bool = False
@@ -28,7 +25,7 @@ class LoraMSPConfig(LoraConfig):
     use_id_loss: bool = False
 
     router_projection: bool = False
-    routing: str = "weighted"   # "weighted", "top1", "top2"
+    routing: str = "weighted"  # "weighted", "top1", "top2"
 
     router_weight_update: str = "vanilla"
 
@@ -52,8 +49,12 @@ class LoraMSPLinear(LoraLinear):
             in_f, out_f = out_f, in_f
 
         # LoRA expert parameters – grouped tensors for efficiency
-        self.A = nn.Parameter(torch.zeros(cfg.num_experts * cfg.r, in_f, dtype=self.dtype))  # (E, r, in)
-        self.B = nn.Parameter(torch.zeros(out_f, cfg.num_experts * cfg.r, dtype=self.dtype))  # (E, out, r)
+        self.A = nn.Parameter(
+            torch.zeros(cfg.num_experts * cfg.r, in_f, dtype=self.dtype)
+        )  # (E, r, in)
+        self.B = nn.Parameter(
+            torch.zeros(out_f, cfg.num_experts * cfg.r, dtype=self.dtype)
+        )  # (E, out, r)
 
         # Init per LoRA paper
         nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))
@@ -63,20 +64,37 @@ class LoraMSPLinear(LoraLinear):
         self.track_router_stats = False
         if self.cfg.router_projection:
             self.router = nn.Linear(in_f, cfg.num_experts, bias=False, dtype=self.dtype)
-            self.router_proj = nn.Parameter(torch.zeros(cfg.num_experts, cfg.num_experts * cfg.r, dtype=self.dtype))
+            self.router_proj = nn.Parameter(
+                torch.zeros(cfg.num_experts, cfg.num_experts * cfg.r, dtype=self.dtype)
+            )
             self.initialize_router_proj()
         else:
-            self.router = nn.Linear(in_f, cfg.num_experts * cfg.r, bias=False, dtype=self.dtype)
+            self.router = nn.Linear(
+                in_f, cfg.num_experts * cfg.r, bias=False, dtype=self.dtype
+            )
         nn.init.kaiming_uniform_(self.router.weight, a=math.sqrt(5))
 
-        self.register_buffer("router_weight_ma", torch.zeros((cfg.num_experts * cfg.r, in_f), dtype=self.dtype, device=self.router.weight.device))
-        self.register_buffer("router_logit_ma", torch.zeros(self.router.weight.shape[0], dtype=self.dtype, device=self.router.weight.device))
+        self.register_buffer(
+            "router_weight_ma",
+            torch.zeros(
+                (cfg.num_experts * cfg.r, in_f),
+                dtype=self.dtype,
+                device=self.router.weight.device,
+            ),
+        )
+        self.register_buffer(
+            "router_logit_ma",
+            torch.zeros(
+                self.router.weight.shape[0],
+                dtype=self.dtype,
+                device=self.router.weight.device,
+            ),
+        )
         self.momentum = 0.95
         self.temperature = 0.07
 
         self.id_Sigma = nn.Parameter(
-            torch.eye(cfg.num_experts * cfg.r, dtype=self.dtype),
-            requires_grad=False
+            torch.eye(cfg.num_experts * cfg.r, dtype=self.dtype), requires_grad=False
         )
 
         self.dropout = nn.Dropout(cfg.dropout) if cfg.dropout > 0.0 else nn.Identity()
@@ -92,12 +110,14 @@ class LoraMSPLinear(LoraLinear):
 
         self.update_router_weight_ema_flag = True
 
-    def _threshold_mask(self, logits: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _threshold_mask(
+        self, logits: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         threshold = self.target_threshold
         sorted_vals, sorted_idx = torch.sort(logits, dim=-1, descending=True)
 
-        total_sq_sum = (sorted_vals ** 2).sum(dim=-1, keepdim=True)  # (batch, seq, 1)
-        cumsum_sq = torch.cumsum(sorted_vals ** 2, dim=-1)
+        total_sq_sum = (sorted_vals**2).sum(dim=-1, keepdim=True)  # (batch, seq, 1)
+        cumsum_sq = torch.cumsum(sorted_vals**2, dim=-1)
 
         mask_sorted = cumsum_sq <= (threshold * total_sq_sum)
         mask_sorted[..., 0] = True
@@ -110,13 +130,13 @@ class LoraMSPLinear(LoraLinear):
         return mask, top_counts
 
     def _fill_cache(
-            self,
-            logits: torch.Tensor,
-            gates: torch.Tensor,
-            res:torch.Tensor,
-            id_reg: torch.Tensor,
-            top_counts: torch.Tensor,
-            detach: bool = False
+        self,
+        logits: torch.Tensor,
+        gates: torch.Tensor,
+        res: torch.Tensor,
+        id_reg: torch.Tensor,
+        top_counts: torch.Tensor,
+        detach: bool = False,
     ):
         """Store tensors safely for DDP/checkpointing: keep only detached tensors separated from the graph."""
         if detach:
@@ -161,8 +181,10 @@ class LoraMSPLinear(LoraLinear):
         A_t = self.A.transpose(-1, 0)
         B_t = self.B.transpose(-1, 0)
 
-        proj_r = torch.einsum('bsi,ir,bsr->bsr', x, A_t, masked_router_logits)  # (B, S, r)
-        lora_out = torch.einsum('bsr,ro->bso', proj_r, B_t)  # (B, S, out)
+        proj_r = torch.einsum(
+            "bsi,ir,bsr->bsr", x, A_t, masked_router_logits
+        )  # (B, S, r)
+        lora_out = torch.einsum("bsr,ro->bso", proj_r, B_t)  # (B, S, out)
 
         scaled_lora_out = lora_out * self.cfg.scale
 
@@ -175,11 +197,20 @@ class LoraMSPLinear(LoraLinear):
             residual = None
 
         if self.cfg.use_id_loss:
-            id_reg = torch.norm(torch.matmul(self.A, A_t) - self.id_Sigma) + torch.norm(torch.matmul(B_t, self.B) - self.id_Sigma)
+            id_reg = torch.norm(torch.matmul(self.A, A_t) - self.id_Sigma) + torch.norm(
+                torch.matmul(B_t, self.B) - self.id_Sigma
+            )
         else:
             id_reg = None
 
-        self._fill_cache(router_logits, gates, residual, id_reg, top_counts, detach=self.track_router_stats)
+        self._fill_cache(
+            router_logits,
+            gates,
+            residual,
+            id_reg,
+            top_counts,
+            detach=self.track_router_stats,
+        )
 
         # self.update_router_logit_ema(router_logits)
         if self.update_router_weight_ema_flag:
@@ -226,35 +257,39 @@ class LoraMSPLinear(LoraLinear):
         if self._compute_spec_loss():
             return torch.tensor(0.0, dtype=self.dtype, device=self.A.device)
 
-        ground_rank = torch.ones_like(self._last_top_counts) * (self.cfg.num_experts * self.cfg.r)
+        ground_rank = torch.ones_like(self._last_top_counts) * (
+            self.cfg.num_experts * self.cfg.r
+        )
         target_rank = self._last_top_counts
 
         ground_vals, target_vals = self._topk_vals(ground_rank, target_rank)
 
-        num = (target_vals ** 2).sum()
-        denom = (ground_vals ** 2).sum()
+        num = (target_vals**2).sum()
+        denom = (ground_vals**2).sum()
 
-        E = torch.clamp(num / (denom+1e-9), min=0.0, max=1.0)
+        E = torch.clamp(num / (denom + 1e-9), min=0.0, max=1.0)
         return 1 - E
 
     def _topk_vals(
-            self,
-            ground_rank: int | torch.Tensor,
-            target_rank: int | torch.Tensor,
-    ) -> List[torch.Tensor]:
+        self,
+        ground_rank: int | torch.Tensor,
+        target_rank: int | torch.Tensor,
+    ) -> list[torch.Tensor]:
         logits = self._last_router_logits
-        B, S, R = logits.shape
+        B, S, _R = logits.shape
 
         masked_vals = []
         for r in [ground_rank, target_rank]:
             if isinstance(r, int):
-                r= torch.full((B, S), r, device=logits.device, dtype=torch.long)
+                r = torch.full((B, S), r, device=logits.device, dtype=torch.long)
 
             max_k = r.max().item()  # largest k across the batch
 
             topk_vals, topk_idx = torch.topk(logits, k=max_k, dim=-1)  # (B, S, max_k)
 
-            arange = torch.arange(max_k, device=logits.device).view(1, 1, -1)  # (1,1,max_k)
+            arange = torch.arange(max_k, device=logits.device).view(
+                1, 1, -1
+            )  # (1,1,max_k)
             valid_mask = arange < r.unsqueeze(-1)  # (B,S,max_k)
 
             masked_logits = torch.zeros_like(logits)
@@ -266,12 +301,20 @@ class LoraMSPLinear(LoraLinear):
 
     def compute_mod_loss(self, weight: torch.Tensor = 1) -> torch.Tensor:
         if self.cfg.use_modular_loss:
-            return torch.norm(self._last_res) if self._last_res is not None else torch.tensor(0.0, dtype=self.dtype, device=self.A.device)
+            return (
+                torch.norm(self._last_res)
+                if self._last_res is not None
+                else torch.tensor(0.0, dtype=self.dtype, device=self.A.device)
+            )
         else:
             return torch.tensor(0.0, dtype=self.dtype, device=self.A.device)
 
     def compute_id_loss(self) -> torch.Tensor:
-        return self._last_id_reg if self._last_id_reg is not None else torch.tensor(0.0, dtype=self.dtype, device=self.A.device)
+        return (
+            self._last_id_reg
+            if self._last_id_reg is not None
+            else torch.tensor(0.0, dtype=self.dtype, device=self.A.device)
+        )
 
     # ---------------------------------------------------------
     # External update of router logits moving average
@@ -279,7 +322,7 @@ class LoraMSPLinear(LoraLinear):
     @torch.no_grad()
     def update_router_logit_ema(self, router_logits: torch.Tensor):
 
-        batch_sum = router_logits.sum(dim=(0,1))
+        batch_sum = router_logits.sum(dim=(0, 1))
 
         if dist.is_available() and dist.is_initialized():
             dist.all_reduce(batch_sum)
@@ -287,7 +330,9 @@ class LoraMSPLinear(LoraLinear):
         else:
             world_size = 1
 
-        batch_mean = batch_sum / (router_logits.size(0) * router_logits.size(1) * world_size)
+        batch_mean = batch_sum / (
+            router_logits.size(0) * router_logits.size(1) * world_size
+        )
 
         self.router_logit_ma.mul_(self.momentum).add_(batch_mean * (1 - self.momentum))
 
@@ -295,7 +340,7 @@ class LoraMSPLinear(LoraLinear):
     def update_router_weight_ema(self, weight: torch.Tensor):
 
         batch_mean = self._get_batch_mean(weight)
-        batch_sum = weight.sum(dim=(0,1))
+        batch_sum = weight.sum(dim=(0, 1))
 
         if dist.is_available() and dist.is_initialized():
             dist.all_reduce(batch_sum)
@@ -308,7 +353,7 @@ class LoraMSPLinear(LoraLinear):
         self.router_weight_ma.mul_(self.momentum).add_(batch_mean * (1 - self.momentum))
 
     def _get_batch_mean(self, tensor: torch.Tensor) -> torch.Tensor:
-        batch_sum = tensor.sum(dim=(0,1))
+        batch_sum = tensor.sum(dim=(0, 1))
 
         if dist.is_available() and dist.is_initialized():
             dist.all_reduce(batch_sum)
@@ -326,7 +371,7 @@ class LoraMSPLinear(LoraLinear):
         state: dict[str, torch.Tensor],
         expert_id: int,
         train_experts: bool = True,
-    ) -> Tuple[List[str | None], bool]:
+    ) -> tuple[list[str | None], bool]:
         expert_bank = range(self.r * expert_id, self.r * (expert_id + 1))
 
         A_key = f"{name}.A"
@@ -354,14 +399,14 @@ class LoraMSPLinear(LoraLinear):
 
     @property
     def top_k(self) -> torch.Tensor:
-        return self._topk.to('cpu')
+        return self._topk.to("cpu")
 
     def initialize_router_proj(self):
         base = torch.eye(self.cfg.num_experts, dtype=self.dtype)
         weight = base.repeat_interleave(self.cfg.r, dim=0)
         self.router_proj = nn.Parameter(weight, requires_grad=True)
 
-    def router_(self, x:torch.Tensor) -> torch.Tensor:
+    def router_(self, x: torch.Tensor) -> torch.Tensor:
         if self.cfg.router_projection:
             router_logits = self.router(x)
             gates = torch.softmax(router_logits, dim=-1)
@@ -372,12 +417,12 @@ class LoraMSPLinear(LoraLinear):
         return router_logits
 
     def load_adapter_as_moe(
-            self,
-            name: str,
-            state: dict[str, torch.Tensor],
-            train_experts: bool = True,
-            train_routers: bool = True,
-    ) -> Tuple[List[str | None], bool]:
+        self,
+        name: str,
+        state: dict[str, torch.Tensor],
+        train_experts: bool = True,
+        train_routers: bool = True,
+    ) -> tuple[list[str | None], bool]:
         A_key = f"{name}.A"
         B_key = f"{name}.B"
         router_key = f"{name}.router.weight"
@@ -396,8 +441,16 @@ class LoraMSPLinear(LoraLinear):
             found = False
         if found:
             with torch.no_grad():
-                self.A = nn.Parameter(state[A_key].view(-1, state[A_key].size(-1)).to(self.A.device))
-                self.B = nn.Parameter(state[B_key].permute(1,0,2).contiguous().view(state[B_key].size(-2), -1).to(self.A.device))
+                self.A = nn.Parameter(
+                    state[A_key].view(-1, state[A_key].size(-1)).to(self.A.device)
+                )
+                self.B = nn.Parameter(
+                    state[B_key]
+                    .permute(1, 0, 2)
+                    .contiguous()
+                    .view(state[B_key].size(-2), -1)
+                    .to(self.A.device)
+                )
                 self.router.weight = nn.Parameter(state[router_key].to(self.A.device))
 
         self.A.requires_grad_(train_experts)
@@ -406,7 +459,7 @@ class LoraMSPLinear(LoraLinear):
 
         return missing, found
 
-    def _mask_gates(self, gates: torch.Tensor)-> torch.Tensor:
+    def _mask_gates(self, gates: torch.Tensor) -> torch.Tensor:
         if self.cfg.routing == "top1":
             _, top_idx = torch.topk(gates, k=1, dim=-1)  # (..., 1)
             mask = torch.zeros_like(gates).scatter_(-1, top_idx, 1.0)
@@ -428,7 +481,12 @@ class LoraMSPLinear(LoraLinear):
                 self.target_threshold = self.cfg.target_threshold_end
             else:
                 ratio = min(step / self.cfg.max_threshold_step, 0.1)
-                self.target_threshold = (1.0 - ratio) * self.cfg.target_threshold_init + ratio * self.cfg.target_threshold_end
+                self.target_threshold = (
+                    (1.0 - ratio) * self.cfg.target_threshold_init
+                    + ratio * self.cfg.target_threshold_end
+                )
 
         else:
-            raise NotImplementedError(f"threshold_scheduling {self.threshold_scheduling} not implemented")
+            raise NotImplementedError(
+                f"threshold_scheduling {self.threshold_scheduling} not implemented"
+            )

@@ -2,17 +2,18 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 from common.policies.lora import LoraConfig, LoraLinear
+
 
 @dataclass
 class LoraADAConfig(LoraConfig):
     layer_type: str = "lora_ada"
     merge_weights: bool = False
+
 
 class LoraADALinear(LoraLinear):
     def __init__(self, base: nn.Linear, cfg: LoraADAConfig):
@@ -30,7 +31,9 @@ class LoraADALinear(LoraLinear):
         self.A = nn.Parameter(torch.zeros(cfg.r, in_f, dtype=self.base.weight.dtype))
         self.E = nn.Parameter(torch.zeros(cfg.r, 1, dtype=self.base.weight.dtype))
         self.B = nn.Parameter(torch.zeros(out_f, cfg.r, dtype=self.base.weight.dtype))
-        self.rank_num = nn.Parameter(torch.zeros(1, dtype=self.base.weight.dtype, requires_grad=False))
+        self.rank_num = nn.Parameter(
+            torch.zeros(1, dtype=self.base.weight.dtype, requires_grad=False)
+        )
 
         self.rank_num.data.fill_(float(cfg.r))
         self.rank_num.requires_grad = False
@@ -65,9 +68,9 @@ class LoraADALinear(LoraLinear):
         return base_out + scaled_lora_out
 
 
-class RankAllocator(object):
+class RankAllocator:
     """
-    The RankAllocator for AdaLoRA Model that will be called every training step. 
+    The RankAllocator for AdaLoRA Model that will be called every training step.
     Paper: https://openreview.net/pdf?id=lq62uWRJjiY
 
     Args:
@@ -80,10 +83,11 @@ class RankAllocator(object):
         beta1 (`float`): The hyperparameter of EMA for sensitivity smoothing.
         beta2 (`float`): The hyperparameter of EMA for undertainty quantification.
         total_step (`int`): The total training steps, correctly configured before training.
-        target_total_rank (`Optinal[int]`): The speficified final total rank. 
-        tb_writter (`SummaryWriter`): Tensorboard SummaryWriter. 
-        tb_writter_loginterval (`int`): The logging interval of SummaryWriter. 
+        target_total_rank (`Optinal[int]`): The speficified final total rank.
+        tb_writter (`SummaryWriter`): Tensorboard SummaryWriter.
+        tb_writter_loginterval (`int`): The logging interval of SummaryWriter.
     """
+
     def __init__(
         self,
         model: nn.Module,
@@ -94,10 +98,10 @@ class RankAllocator(object):
         mask_interval: int = 10,
         beta1: float = 0.85,
         beta2: float = 0.85,
-        total_step:Optional[int]=None,
-        target_total_rank:Optional[int]=None,
+        total_step: int | None = None,
+        target_total_rank: int | None = None,
         tb_writter=None,
-        tb_writter_loginterval:int=500,
+        tb_writter_loginterval: int = 500,
     ):
         self.ave_target_rank = target_rank
         self.target_rank = target_total_rank
@@ -120,13 +124,13 @@ class RankAllocator(object):
         self.tb_writter = tb_writter
         self.log_interval = tb_writter_loginterval
 
-        assert (self.beta1<1 and self.beta1>0)
-        assert (self.beta2<1 and self.beta2>0)
+        assert self.beta1 < 1 and self.beta1 > 0
+        assert self.beta2 < 1 and self.beta2 > 0
 
-    def set_total_step(self, total_step:int):
+    def set_total_step(self, total_step: int):
         # Set total step number
         self.total_step = total_step
-        assert self.total_step>self.initial_warmup+self.final_warmup
+        assert self.total_step > self.initial_warmup + self.final_warmup
 
     def get_rank_pattern(self):
         # Return rank pattern
@@ -137,7 +141,7 @@ class RankAllocator(object):
         self.name_set = set()
         self.total_rank = 0
         self.shape_dict = {}
-        for n,p in self.model.named_parameters():
+        for n, p in self.model.named_parameters():
             if "A" in n:
                 name_mat = n.replace("A", "%s")
                 self.name_set.add(name_mat)
@@ -145,11 +149,11 @@ class RankAllocator(object):
                 self.shape_dict[n] = p.shape
             if "B" in n:
                 self.shape_dict[n] = p.shape
-        self.name_set = list(sorted(self.name_set))
+        self.name_set = sorted(self.name_set)
         if self.target_rank is None:
             self.target_rank = self.ave_target_rank * len(self.name_set)
 
-    def schedule_threshold(self, step:int):
+    def schedule_threshold(self, step: int):
         # Global budget schedule
         mask_ind = False
         target_rank = self.target_rank
@@ -169,14 +173,16 @@ class RankAllocator(object):
             mask_ind = True
         else:
             # Budget decreasing
-            mul_coeff = 1-(step-initial_warmup)/(total_step-final_warmup-initial_warmup)
-            curr_rank = target_rank + (self.total_rank-target_rank)*(mul_coeff**3)
+            mul_coeff = 1 - (step - initial_warmup) / (
+                total_step - final_warmup - initial_warmup
+            )
+            curr_rank = target_rank + (self.total_rank - target_rank) * (mul_coeff**3)
             curr_rank = int(curr_rank)
-            mask_ind = True if step % self.mask_interval == 0 else False
+            mask_ind = step % self.mask_interval == 0
         return curr_rank, mask_ind
 
     def update_ipt(self, model):
-        for n,p in model.named_parameters():
+        for n, p in model.named_parameters():
             if any(x in n for x in [".A", ".B", ".E"]):
                 if n not in self.ipt:
                     self.ipt[n] = torch.zeros_like(p)
@@ -188,11 +194,15 @@ class RankAllocator(object):
                         continue
                     self.ipt[n] = (p * p.grad).abs().detach()
                     # Update sensitivity
-                    self.exp_avg_ipt[n] = self.beta1 * self.exp_avg_ipt[n] + \
-                                        (1-self.beta1)*self.ipt[n]
+                    self.exp_avg_ipt[n] = (
+                        self.beta1 * self.exp_avg_ipt[n]
+                        + (1 - self.beta1) * self.ipt[n]
+                    )
                     # Update uncertainty
-                    self.exp_avg_unc[n] = self.beta2 * self.exp_avg_unc[n] + \
-                                        (1-self.beta2)*(self.ipt[n]-self.exp_avg_ipt[n]).abs()
+                    self.exp_avg_unc[n] = (
+                        self.beta2 * self.exp_avg_unc[n]
+                        + (1 - self.beta2) * (self.ipt[n] - self.exp_avg_ipt[n]).abs()
+                    )
 
     def calculate_score(self, n, p=None, metric="ipt"):
         if metric == "ipt":
@@ -201,7 +211,7 @@ class RankAllocator(object):
         elif metric == "mag":
             ipt_score = p.abs().detach().clone()
         else:
-            raise ValueError("Unexcptected Metric: %s"%metric)
+            raise ValueError(f"Unexcptected Metric: {metric}")
         return ipt_score
 
     def _combine_ipt(self, ipt_E, ipt_AB):
@@ -214,9 +224,9 @@ class RankAllocator(object):
         combine_dict = {}
         singular_dict = {}
         # Calculate the importance score for each sub matrix
-        for n,p in model.named_parameters():
+        for n, p in model.named_parameters():
             if "A" in n:
-                rdim, hdim_a = p.shape
+                rdim, _hdim_a = p.shape
                 ipt_score = self.calculate_score(n, metric="ipt")
                 comb_ipt = torch.mean(ipt_score, dim=1, keepdim=True)
                 name_mat = n.replace("A", "%s")
@@ -225,7 +235,7 @@ class RankAllocator(object):
                 else:
                     combine_dict[name_mat].append(comb_ipt)
             if "B" in n:
-                hdim_b, rdim = p.shape
+                _hdim_b, _rdim = p.shape
                 ipt_score = self.calculate_score(n, metric="ipt")
                 comb_ipt = torch.mean(ipt_score, dim=0, keepdim=False).view(-1, 1)
                 name_mat = n.replace("B", "%s")
@@ -244,39 +254,54 @@ class RankAllocator(object):
             ipt_E = singular_dict[name_mat]
             ipt_AB = torch.cat(combine_dict[name_mat], dim=1)
             sum_ipt = self._combine_ipt(ipt_E, ipt_AB)
-            name_E = name_mat%"E"
+            name_E = name_mat % "E"
             is_dict[name_E] = sum_ipt.view(-1, 1)
             all_is.append(sum_ipt.view(-1))
 
         # Calculate the masking threshold
-        mask_threshold = torch.kthvalue(torch.cat(all_is), (self.total_rank-curr_rank))[0].item()
+        mask_threshold = torch.kthvalue(
+            torch.cat(all_is), (self.total_rank - curr_rank)
+        )[0].item()
 
         # Mask out unimportant singular values
         with torch.no_grad():
             curr_sum_rank = 0
             sum_param = 0
-            for n,p in model.named_parameters():
+            for n, p in model.named_parameters():
                 if "E" in n:
-                    p.data.masked_fill_(is_dict[n]<=mask_threshold, 0.0)
-                    ranknum = (is_dict[n]>mask_threshold).sum().item()
+                    p.data.masked_fill_(is_dict[n] <= mask_threshold, 0.0)
+                    ranknum = (is_dict[n] > mask_threshold).sum().item()
 
-                    if self.tb_writter is not None and self.global_step%self.log_interval==0:
-                        self.tb_writter.add_scalar("Ranknum/%s"%(n,), ranknum, self.global_step)
+                    if (
+                        self.tb_writter is not None
+                        and self.global_step % self.log_interval == 0
+                    ):
+                        self.tb_writter.add_scalar(
+                            f"Ranknum/{n}", ranknum, self.global_step
+                        )
                         self.rank_pattern[n] = ranknum
                         curr_sum_rank += ranknum
-                        sum_param += ranknum*self.shape_dict[n.replace("E", "A")][1]
-                        sum_param += ranknum*self.shape_dict[n.replace("E", "B")][0]
+                        sum_param += ranknum * self.shape_dict[n.replace("E", "A")][1]
+                        sum_param += ranknum * self.shape_dict[n.replace("E", "B")][0]
 
-            if self.tb_writter is not None and self.global_step%self.log_interval==0:
-                self.tb_writter.add_scalar("Budget/total_rank", curr_sum_rank, self.global_step)
-                self.tb_writter.add_scalar("Budget/mask_threshold", mask_threshold, self.global_step)
-                self.tb_writter.add_scalar("Budget/sum_param", sum_param, self.global_step)
+            if (
+                self.tb_writter is not None
+                and self.global_step % self.log_interval == 0
+            ):
+                self.tb_writter.add_scalar(
+                    "Budget/total_rank", curr_sum_rank, self.global_step
+                )
+                self.tb_writter.add_scalar(
+                    "Budget/mask_threshold", mask_threshold, self.global_step
+                )
+                self.tb_writter.add_scalar(
+                    "Budget/sum_param", sum_param, self.global_step
+                )
 
         return mask_threshold
 
-
     def update_and_mask(self, model, global_step):
-        if global_step<self.total_step-self.final_warmup:
+        if global_step < self.total_step - self.final_warmup:
             # Update importance scores element-wise
             self.update_ipt(model)
             # do not update ipt during final fine-tuning
@@ -291,20 +316,22 @@ class RankAllocator(object):
         return curr_rank, mask_threshold
 
     def _maybe_tb_writter_log(self, model):
-        if self.tb_writter is not None and self.global_step%self.log_interval==0:
+        if self.tb_writter is not None and self.global_step % self.log_interval == 0:
             with torch.no_grad():
                 regu_loss = []
-                for n,p in model.named_parameters():
+                for n, p in model.named_parameters():
                     if "A" in n or "B" in n:
                         mat = p.data.detach().clone()
                         mat_cov = mat @ mat.T if "A" in n else mat.T @ mat
                         I = torch.eye(*mat_cov.size(), out=torch.empty_like(mat_cov))
                         I.requires_grad = False
-                        orth_regu = torch.norm(mat_cov-I, p="fro")
+                        orth_regu = torch.norm(mat_cov - I, p="fro")
                         regu_loss.append(orth_regu.item())
                         self.tb_writter.add_scalar(
-                            "Orth_regu_loss/%s"%n, orth_regu.item(), self.global_step
+                            f"Orth_regu_loss/{n}", orth_regu.item(), self.global_step
                         )
                 self.tb_writter.add_scalar(
-                    "train/orth_regu_loss", sum(regu_loss)/len(regu_loss), self.global_step
+                    "train/orth_regu_loss",
+                    sum(regu_loss) / len(regu_loss),
+                    self.global_step,
                 )

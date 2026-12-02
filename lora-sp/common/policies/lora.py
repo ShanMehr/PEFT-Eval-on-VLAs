@@ -3,15 +3,15 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-
 import bitsandbytes as bnb
+import torch
+import torch.nn.functional as F
+from torch import nn
 
 # ---------------------------------------------------------------------------
 # Config & Utilities
 # ---------------------------------------------------------------------------
+
 
 def _dtype_map(dtype: str) -> torch.dtype:
     dtype_map = {
@@ -31,12 +31,12 @@ class LoraConfig:
     alpha: int = 16  # scaling factor
     dropout: float = 0.05  # dropout on input features
     fan_in_fan_out: bool = False  # set True if base weight is transposed
-    quantize : bool = False
+    quantize: bool = False
 
-    quant_type: str = 'fp4'
-    compute_dtype_: str = 'torch.bfloat16'
+    quant_type: str = "fp4"
+    compute_dtype_: str = "torch.bfloat16"
     compress_statistics: bool = False
-    quant_storage_: str = 'torch.uint8'
+    quant_storage_: str = "torch.uint8"
 
     @property
     def scale(self) -> float:
@@ -50,9 +50,11 @@ class LoraConfig:
     def quant_storage(self) -> torch.dtype:
         return _dtype_map(self.quant_storage_)
 
+
 # ---------------------------------------------------------------------------
 # LoRA Linear
 # ---------------------------------------------------------------------------
+
 
 class LoraLinear(nn.Module):
     """A `nn.Linear` wrapped with a LoRA adapter (single expert).
@@ -75,8 +77,12 @@ class LoraLinear(nn.Module):
             in_f, out_f = out_f, in_f
 
         # LoRA parameters (rank-r decomposition)
-        self.A = nn.Parameter(torch.zeros(cfg.r, in_f, dtype=base.weight.dtype))  # (r, in)
-        self.B = nn.Parameter(torch.zeros(out_f, cfg.r, dtype=base.weight.dtype))  # (out, r)
+        self.A = nn.Parameter(
+            torch.zeros(cfg.r, in_f, dtype=base.weight.dtype)
+        )  # (r, in)
+        self.B = nn.Parameter(
+            torch.zeros(out_f, cfg.r, dtype=base.weight.dtype)
+        )  # (out, r)
 
         # Initialization per LoRA paper
         nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))
@@ -150,8 +156,8 @@ class LoraLinear(nn.Module):
         base_out = self.base(x)
         x_dp = self.dropout(x)
 
-        proj_r   = F.linear(x_dp, self.A)          # (..., r)
-        lora_out = F.linear(proj_r, self.B)        # (..., out)
+        proj_r = F.linear(x_dp, self.A)  # (..., r)
+        lora_out = F.linear(proj_r, self.B)  # (..., out)
 
         lora_out = lora_out * self.cfg.scale
         return base_out + lora_out

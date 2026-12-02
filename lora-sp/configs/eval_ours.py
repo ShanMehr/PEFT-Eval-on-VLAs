@@ -15,12 +15,12 @@
 import datetime as dt
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Optional
 from pathlib import Path
+from typing import Any
 
 from common import policies  # noqa: F401
 from configs import parser
-from configs.default import DatasetConfig, EvalConfig, WandBConfig
+from configs.default import DatasetConfig
 from configs.policies import PreTrainedConfig
 
 
@@ -48,7 +48,7 @@ class EvalOursPipelineConfig:
     batch_size: int = 1
     num_workers: int = 4
     log_freq: int = 20000
-    cam_list: list[str] = field(default_factory=lambda: ['wrist', 'exo', 'table'])
+    cam_list: list[str] = field(default_factory=lambda: ["wrist", "exo", "table"])
     max_steps: int = 1000000
     task: str | None = None
     use_devices: bool = True
@@ -56,14 +56,16 @@ class EvalOursPipelineConfig:
     online_evaluation: bool = False
     job_name: str | None = None
     output_dir: Path | None = None
-    env: Optional[Any] = None
+    env: Any | None = None
 
     def __post_init__(self):
         # HACK: We parse again the cli args here to get the pretrained path if there was one.
         policy_path = parser.get_path_arg("policy")
         if policy_path:
             cli_overrides = parser.get_cli_overrides("policy")
-            self.policy = PreTrainedConfig.from_pretrained(policy_path, cli_overrides=cli_overrides)
+            self.policy = PreTrainedConfig.from_pretrained(
+                policy_path, cli_overrides=cli_overrides
+            )
             self.policy.pretrained_path = policy_path
 
         else:

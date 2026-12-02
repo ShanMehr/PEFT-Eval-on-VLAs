@@ -1,12 +1,10 @@
 import os
 from glob import glob
-import pandas as pd
-import numpy as np
-from tqdm import tqdm
-from collections import defaultdict
-import cv2
 
+import cv2
+import numpy as np
 from common.datasets.utils import load_image_as_numpy
+from tqdm import tqdm
 
 
 def compute_video_stats(video_path):
@@ -27,15 +25,18 @@ def compute_video_stats(video_path):
     frames_np = np.stack(frames)  # (N, H, W, 3)
     return frames_np
 
-def get_stats(base_dir,camera):
-    video_paths = glob(os.path.join(base_dir, f"chunk-*/observation.images.{camera}/*.mp4"))
+
+def get_stats(base_dir, camera):
+    video_paths = glob(
+        os.path.join(base_dir, f"chunk-*/observation.images.{camera}/*.mp4")
+    )
 
     stats = {
         "sum": np.zeros(3, dtype=np.float64),
         "sum_squared": np.zeros(3, dtype=np.float64),
         "min": np.full(3, np.inf),
         "max": np.full(3, -np.inf),
-        "total_pixels": 0
+        "total_pixels": 0,
     }
 
     for path in tqdm(video_paths, desc=f"Processing {camera}"):
@@ -47,7 +48,7 @@ def get_stats(base_dir,camera):
         reshaped = frames.reshape(-1, 3)  # (N * H * W, 3)
 
         stats["sum"] += reshaped.sum(axis=0)
-        stats["sum_squared"] += (reshaped ** 2).sum(axis=0)
+        stats["sum_squared"] += (reshaped**2).sum(axis=0)
         stats["min"] = np.minimum(stats["min"], reshaped.min(axis=0))
         stats["max"] = np.maximum(stats["max"], reshaped.max(axis=0))
         stats["total_pixels"] += reshaped.shape[0]
@@ -56,18 +57,22 @@ def get_stats(base_dir,camera):
         return None
 
     mean = stats["sum"] / stats["total_pixels"]
-    std = np.sqrt(stats["sum_squared"] / stats["total_pixels"] - mean ** 2)
+    std = np.sqrt(stats["sum_squared"] / stats["total_pixels"] - mean**2)
 
     return {
         "camera": camera,
         "mean": mean,
         "std": std,
         "min": stats["min"],
-        "max": stats["max"]
+        "max": stats["max"],
     }
 
+
 def estimate_num_samples(
-    dataset_len: int, min_num_samples: int = 100, max_num_samples: int = 10_000, power: float = 0.75
+    dataset_len: int,
+    min_num_samples: int = 100,
+    max_num_samples: int = 10_000,
+    power: float = 0.75,
 ) -> int:
     """Heuristic to estimate the number of samples based on dataset size.
     The power controls the sample growth relative to dataset size.
@@ -81,8 +86,7 @@ def estimate_num_samples(
     - at 10000, num_samples=1000
     - at 20000, num_samples=1681
     """
-    if dataset_len < min_num_samples:
-        min_num_samples = dataset_len
+    min_num_samples = min(min_num_samples, dataset_len)
     return max(min_num_samples, min(int(dataset_len**power), max_num_samples))
 
 
@@ -91,14 +95,18 @@ def sample_indices(data_len: int) -> list[int]:
     return np.round(np.linspace(0, data_len - 1, num_samples)).astype(int).tolist()
 
 
-def auto_downsample_height_width(img: np.ndarray, target_size: int = 150, max_size_threshold: int = 300):
+def auto_downsample_height_width(
+    img: np.ndarray, target_size: int = 150, max_size_threshold: int = 300
+):
     _, height, width = img.shape
 
     if max(width, height) < max_size_threshold:
         # no downsampling needed
         return img
 
-    downsample_factor = int(width / target_size) if width > height else int(height / target_size)
+    downsample_factor = (
+        int(width / target_size) if width > height else int(height / target_size)
+    )
     return img[:, ::downsample_factor, ::downsample_factor]
 
 
@@ -120,7 +128,9 @@ def sample_images(image_paths: list[str]) -> np.ndarray:
     return images
 
 
-def get_feature_stats(array: np.ndarray, axis: tuple, keepdims: bool) -> dict[str, np.ndarray]:
+def get_feature_stats(
+    array: np.ndarray, axis: tuple, keepdims: bool
+) -> dict[str, np.ndarray]:
     return {
         "min": np.min(array, axis=axis, keepdims=keepdims),
         "max": np.max(array, axis=axis, keepdims=keepdims),
@@ -130,7 +140,9 @@ def get_feature_stats(array: np.ndarray, axis: tuple, keepdims: bool) -> dict[st
     }
 
 
-def compute_episode_stats(episode_data: dict[str, list[str] | np.ndarray], features: dict) -> dict:
+def compute_episode_stats(
+    episode_data: dict[str, list[str] | np.ndarray], features: dict
+) -> dict:
     ep_stats = {}
     for key, data in episode_data.items():
         if features[key]["dtype"] == "string":
@@ -144,12 +156,15 @@ def compute_episode_stats(episode_data: dict[str, list[str] | np.ndarray], featu
             axes_to_reduce = 0  # compute stats over the first axis
             keepdims = data.ndim == 1  # keep as np.array
 
-        ep_stats[key] = get_feature_stats(ep_ft_array, axis=axes_to_reduce, keepdims=keepdims)
+        ep_stats[key] = get_feature_stats(
+            ep_ft_array, axis=axes_to_reduce, keepdims=keepdims
+        )
 
         # finally, we normalize and remove batch dim for images
         if features[key]["dtype"] in ["image", "video"]:
             ep_stats[key] = {
-                k: v if k == "count" else np.squeeze(v / 255.0, axis=0) for k, v in ep_stats[key].items()
+                k: v if k == "count" else np.squeeze(v / 255.0, axis=0)
+                for k, v in ep_stats[key].items()
             }
 
     return ep_stats
@@ -164,14 +179,22 @@ def _assert_type_and_shape(stats_list: list[dict[str, dict]]):
                         f"Stats must be composed of numpy array, but key '{k}' of feature '{fkey}' is of type '{type(v)}' instead."
                     )
                 if v.ndim == 0:
-                    raise ValueError("Number of dimensions must be at least 1, and is 0 instead.")
+                    raise ValueError(
+                        "Number of dimensions must be at least 1, and is 0 instead."
+                    )
                 if k == "count" and v.shape != (1,):
-                    raise ValueError(f"Shape of 'count' must be (1), but is {v.shape} instead.")
+                    raise ValueError(
+                        f"Shape of 'count' must be (1), but is {v.shape} instead."
+                    )
                 if "image" in fkey and k != "count" and v.shape != (3, 1, 1):
-                    raise ValueError(f"Shape of '{k}' must be (3,1,1), but is {v.shape} instead.")
+                    raise ValueError(
+                        f"Shape of '{k}' must be (3,1,1), but is {v.shape} instead."
+                    )
 
 
-def aggregate_feature_stats(stats_ft_list: list[dict[str, dict]]) -> dict[str, dict[str, np.ndarray]]:
+def aggregate_feature_stats(
+    stats_ft_list: list[dict[str, dict]],
+) -> dict[str, dict[str, np.ndarray]]:
     """Aggregates stats for a single feature."""
     means = np.stack([s["mean"] for s in stats_ft_list])
     variances = np.stack([s["std"] ** 2 for s in stats_ft_list])
@@ -200,7 +223,9 @@ def aggregate_feature_stats(stats_ft_list: list[dict[str, dict]]) -> dict[str, d
     }
 
 
-def aggregate_stats(stats_list: list[dict[str, dict]]) -> dict[str, dict[str, np.ndarray]]:
+def aggregate_stats(
+    stats_list: list[dict[str, dict]],
+) -> dict[str, dict[str, np.ndarray]]:
     """Aggregate stats from multiple compute_stats outputs into a single set of stats.
 
     The final stats will have the union of all data keys from each of the stats dicts.
@@ -223,7 +248,8 @@ def aggregate_stats(stats_list: list[dict[str, dict]]) -> dict[str, dict[str, np
 
     return aggregated_stats
 
-if __name__=='__main__':
+
+if __name__ == "__main__":
     base_dir = "/data/piper_lerobot/lerobot_aligncups_5hz/train/videos"
     cameras = ["exo", "wrist"]
 

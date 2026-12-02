@@ -1,16 +1,16 @@
 import gc
 from dataclasses import dataclass
 
-import torch
-import torch.nn as nn
 import bitsandbytes as bnb
-from bitsandbytes.nn import Linear4bit
+import torch
+from torch import nn
 
 from common.policies.pretrained import PreTrainedPolicy
 
+
 @dataclass
-class QuantizationConfig():
-    quant_type: str = 'fp4'
+class QuantizationConfig:
+    quant_type: str = "fp4"
     compute_dtype: torch.dtype = torch.bfloat16
     compress_statistics: bool = False
     quant_storage: torch.dtype = torch.uint8
@@ -40,7 +40,7 @@ def quantize_model(policy: PreTrainedPolicy, quant_cfg_obj: QuantizationConfig):
     policy = policy.to(policy.device)
 
     gc.collect()
-    if policy.device != torch.device('cpu'):
+    if policy.device != torch.device("cpu"):
         torch.cuda.empty_cache()
 
     return policy

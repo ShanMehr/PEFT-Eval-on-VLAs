@@ -15,12 +15,8 @@ import datetime as dt
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Type, Any, List
 
 import draccus
-from huggingface_hub import hf_hub_download
-from huggingface_hub.errors import HfHubHTTPError
-
 from common.optim import OptimizerConfig
 from common.optim.schedulers import LRSchedulerConfig
 from common.policies.extensions import ExtendedConfig
@@ -28,6 +24,8 @@ from common.utils.hub import HubMixin
 from configs import parser
 from configs.default import DatasetConfig, EvalConfig, WandBConfig
 from configs.policies import PreTrainedConfig
+from huggingface_hub import hf_hub_download
+from huggingface_hub.errors import HfHubHTTPError
 
 TRAIN_CONFIG_NAME = "train_config.json"
 
@@ -77,7 +75,9 @@ class TrainPipelineConfig(HubMixin):
         if policy_path:
             # Only load the policy config
             cli_overrides = parser.get_cli_overrides("policy")
-            self.policy = PreTrainedConfig.from_pretrained(policy_path, cli_overrides=cli_overrides)
+            self.policy = PreTrainedConfig.from_pretrained(
+                policy_path, cli_overrides=cli_overrides
+            )
             self.policy.pretrained_path = policy_path
         elif self.resume:
             # The entire train config is already loaded, we just need to get the checkpoint dir
@@ -93,12 +93,20 @@ class TrainPipelineConfig(HubMixin):
                 )
             policy_path = Path(config_path).parent
             self.policy.pretrained_path = policy_path
-            self.checkpoint_path = policy_path.parent if self.checkpoint_path is None else self.checkpoint_path
+            self.checkpoint_path = (
+                policy_path.parent
+                if self.checkpoint_path is None
+                else self.checkpoint_path
+            )
 
         if not self.job_name:
             self.job_name = f"{self.policy.type}"
 
-        if not self.resume and isinstance(self.output_dir, Path) and self.output_dir.is_dir():
+        if (
+            not self.resume
+            and isinstance(self.output_dir, Path)
+            and self.output_dir.is_dir()
+        ):
             raise FileExistsError(
                 f"Output directory {self.output_dir} already exists and resume is {self.resume}. "
                 f"Please change your output directory so that {self.output_dir} is not overwritten."
@@ -111,15 +119,21 @@ class TrainPipelineConfig(HubMixin):
         if not (self.train_dataset or self.test_dataset or self.dataset):
             raise ValueError("Dataset should be provided for training")
 
-        if not self.use_policy_training_preset and (self.optimizer is None or self.scheduler is None):
-            raise ValueError("Optimizer and Scheduler must be set when the policy presets are not used.")
+        if not self.use_policy_training_preset and (
+            self.optimizer is None or self.scheduler is None
+        ):
+            raise ValueError(
+                "Optimizer and Scheduler must be set when the policy presets are not used."
+            )
         elif self.use_policy_training_preset:
             self.optimizer = self.policy.get_optimizer_preset()
             self.scheduler = self.policy.get_scheduler_preset()
 
         valid_modes = ("ddp", "fsdp", "none", None)
         if self.dist_mode not in valid_modes:
-            raise ValueError(f"dist_mode must be one of {valid_modes}, got {self.dist_mode}")
+            raise ValueError(
+                f"dist_mode must be one of {valid_modes}, got {self.dist_mode}"
+            )
 
         if self.method.lora_cfg is None:
             self.method.lora_cfg = self.method.match_cfg()
@@ -133,20 +147,25 @@ class TrainPipelineConfig(HubMixin):
         return draccus.encode(self)
 
     def _save_pretrained(self, save_directory: Path) -> None:
-        with open(save_directory / TRAIN_CONFIG_NAME, "w") as f, draccus.config_type("json"):
+        with (
+            open(save_directory / TRAIN_CONFIG_NAME, "w") as f,
+            draccus.config_type("json"),
+        ):
             draccus.dump(self, f, indent=4)
 
     @property
     def use_adapters(self) -> bool:
-        return self.method.use_adapters if hasattr(self.method, "use_adapters") else False
+        return (
+            self.method.use_adapters if hasattr(self.method, "use_adapters") else False
+        )
 
     @classmethod
     def from_pretrained(
-        cls: Type["TrainPipelineConfig"],
+        cls: type["TrainPipelineConfig"],
         pretrained_name_or_path: str | Path,
         *,
         force_download: bool = False,
-        resume_download: bool = None,
+        resume_download: bool | None = None,
         proxies: dict | None = None,
         token: str | bool | None = None,
         cache_dir: str | Path | None = None,

@@ -15,27 +15,31 @@
 # limitations under the License.
 
 import logging
-from typing import Optional, Tuple, List
 
 import torch
+from configs.policies import PreTrainedConfig
+from configs.types import FeatureType
 from torch import nn
+from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
+from torch.distributed.fsdp import MixedPrecision
 from torch.nn.parallel import DistributedDataParallel as DDP
-from torch.distributed.fsdp import FullyShardedDataParallel as FSDP, MixedPrecision, StateDictType
 
 from common.datasets.lerobot_dataset import LeRobotDatasetMetadata
 from common.datasets.utils import dataset_to_policy_features
+from common.policies.extensions import ExtendedConfig
+from common.policies.lora import LoraConfig
 from common.policies.lora_ada import LoraADAConfig
+from common.policies.lora_moe import LoraMoEConfig
+from common.policies.lora_msp import LoraMSPConfig
 from common.policies.pi0.configuration_pi0 import PI0Config
 from common.policies.pretrained import PreTrainedPolicy
 from common.policies.smolvla.configuration_smolvla import SmolVLAConfig
-from common.utils.adapter_utils import inject_adapters, load_adapters_as_expert, load_adapters_as_moe, load_adapters
-from configs.policies import PreTrainedConfig
-from configs.types import FeatureType
-from common.policies.extensions import ExtendedConfig
-
-from common.policies.lora import LoraConfig
-from common.policies.lora_moe import LoraMoEConfig
-from common.policies.lora_msp import LoraMSPConfig
+from common.utils.adapter_utils import (
+    inject_adapters,
+    load_adapters,
+    load_adapters_as_expert,
+    load_adapters_as_moe,
+)
 from common.utils.model_utils import freeze_non_adapters
 
 
@@ -109,8 +113,12 @@ def make_policy(
             )
         raise Exception("NO ENVIRONMENT")
 
-    cfg.output_features = {key: ft for key, ft in features.items() if ft.type is FeatureType.ACTION}
-    cfg.input_features = {key: ft for key, ft in features.items() if key not in cfg.output_features}
+    cfg.output_features = {
+        key: ft for key, ft in features.items() if ft.type is FeatureType.ACTION
+    }
+    cfg.input_features = {
+        key: ft for key, ft in features.items() if key not in cfg.output_features
+    }
     kwargs["config"] = cfg
 
     if cfg.pretrained_path:
@@ -136,7 +144,7 @@ def _get_lora_cfg_obj(
     method: str,
     is_master: bool,
     device: str | torch.device = "cpu",
-) -> Tuple[PreTrainedPolicy | nn.Module, bool, Optional[LoraConfig]]:
+) -> tuple[PreTrainedPolicy | nn.Module, bool, LoraConfig | None]:
     train_router_loss = False
     lora_cfg_obj = None
 
@@ -178,7 +186,7 @@ def _get_lora_cfg_obj(
         if is_master:
             logging.info("Injected QLoRA-MoE modules")
 
-    elif method =="lora_msp":
+    elif method == "lora_msp":
         lora_cfg_obj = cfg.lora_cfg if hasattr(cfg, "lora_cfg") else LoraMSPConfig()
         train_router_loss = True
 
@@ -213,26 +221,30 @@ def wrap_policy(
     cfg: ExtendedConfig,
     is_master: bool = True,
     device: str | torch.device = "cpu",
-) -> Tuple[nn.Module, List[str] | str]:
+) -> tuple[nn.Module, list[str] | str]:
     method = cfg.core
-    policy, train_router_loss, lora_cfg_obj = _get_lora_cfg_obj(policy, cfg, method, is_master, device)
+    policy, train_router_loss, lora_cfg_obj = _get_lora_cfg_obj(
+        policy, cfg, method, is_master, device
+    )
 
     if lora_cfg_obj is not None:
-        policy, _ = inject_adapters(policy, lora_cfg_obj, target_keywords=cfg.target_keywords)
+        policy, _ = inject_adapters(
+            policy, lora_cfg_obj, target_keywords=cfg.target_keywords
+        )
         policy = policy.to(device=device)
         freeze_non_adapters(policy)
         policy.train_aux_loss = True
 
     if cfg.is_train:
         if cfg.adapter_file_path:
-            if cfg.expert_source == 'lora':
+            if cfg.expert_source == "lora":
                 assert lora_cfg_obj.num_experts == len(cfg.adapter_file_path)
                 res = load_adapters_as_expert(policy, cfg.adapter_file_path)
-            elif cfg.expert_source == 'lora_moe':
+            elif cfg.expert_source == "lora_moe":
                 assert len(cfg.adapter_file_path) == 1
                 res = load_adapters_as_moe(policy, cfg.adapter_file_path)
         else:
-            res = f"Not Injecting Adapters"
+            res = "Not Injecting Adapters"
 
         if train_router_loss:
             policy.enable_router_loss()
@@ -241,21 +253,20 @@ def wrap_policy(
         if cfg.adapter_file_path:
             res, policy = load_adapters(policy, cfg.adapter_file_path[0])
         else:
-            raise Exception(f"No adapter_file_path provided")
-
+            raise Exception("No adapter_file_path provided")
 
     return policy, res
 
 
 def dist_policy(
     policy: nn.Module,
-    dist_mode: Optional[str] = None,
+    dist_mode: str | None = None,
     is_distributed: bool = False,
     local_rank: int = 0,
     device: str | torch.device = "cpu",
-) -> Tuple[nn.Module, str]:
-    if dist_mode == 'none':
-        res = f"Not Wrapped for torch.distributed"
+) -> tuple[nn.Module, str]:
+    if dist_mode == "none":
+        res = "Not Wrapped for torch.distributed"
         return policy, res
 
     elif dist_mode == "fsdp":
@@ -268,10 +279,15 @@ def dist_policy(
         )
 
         # Utilities to normalize dtypes across the model prior to FSDP wrapping
-        def _force_cast_all_float_parameters(module: torch.nn.Module, target_dtype: torch.dtype):
+        def _force_cast_all_float_parameters(
+            module: torch.nn.Module, target_dtype: torch.dtype
+        ):
             for _, param in module.named_parameters(recurse=True):
-                if isinstance(param.data,
-                              torch.Tensor) and param.data.is_floating_point() and param.data.dtype != target_dtype:
+                if (
+                    isinstance(param.data, torch.Tensor)
+                    and param.data.is_floating_point()
+                    and param.data.dtype != target_dtype
+                ):
                     param.data = param.data.to(target_dtype)
 
         # Ensure all trainable parameters are bfloat16

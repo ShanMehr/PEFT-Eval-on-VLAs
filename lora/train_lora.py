@@ -229,6 +229,7 @@ def main():
     optimizer.zero_grad()
     micro_step = 0
     running_loss = 0.0
+    running_grad_norm=0.0
 
     print(f"Starting LoRA training from step {opt_step} to {MAX_STEPS}...", flush=True)
 
@@ -250,6 +251,15 @@ def main():
 
             # store various losses
             if micro_step % GRAD_ACCUM_STEPS == 0:
+
+                # Grad_norm
+                # Clip gradients and capture the total norm BEFORE clipping.
+                grad_norm = torch.nn.utils.clip_grad_norm_(
+                    trainable_params,
+                    max_norm=1.0
+                )
+                running_grad_norm += grad_norm.item()
+
                 # clip the gradient
                 torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=1.0)
                 optimizer.step()
@@ -270,23 +280,24 @@ def main():
                     )
                     running_loss = 0.0
 
-            """
-                Compare gt with actions taken
-                we only compare flow matching expert
-                we pause executino and run inference on a batch once in a while
-            """
 
-            # TODO: aggregate these states in a graph and save to disk
-            if opt_step % 250 == 0:
-                action_mse, action_mae = compute_action_metrics(
-                    policy,
-                    batch
-                )
+                """
+                    Compare gt with actions taken
+                    we only compare flow matching expert
+                    we pause executino and run inference on a batch once in a while
+                """
 
-                print(
-                    f"Action MSE: {action_mse:.6f} | "
-                    f"Action MAE: {action_mae:.6f}"
-                )
+                # TODO: aggregate these states in a graph and save to disk
+                if opt_step % 250 == 0:
+                    action_mse, action_mae = compute_action_metrics(
+                        policy,
+                        batch
+                    )
+
+                    print(
+                        f"Action MSE: {action_mse:.6f} | "
+                        f"Action MAE: {action_mae:.6f}"
+                    )
 
             if opt_step >= MAX_STEPS:
                 break

@@ -54,23 +54,6 @@ def build_delta_timestamps(policy_cfg, fps: float):
     # outputs an array of timestamps for each action step in the chunk
     return {"action": [step_idx / fps for step_idx in range(chunk_size)]}
 
-def compute_action_prediction_loss(policy, batch):
-    # Compute the action prediction loss for a given batch
-    with torch.no_grad():
-    # Generate predicted action chunk
-        action_output = policy.select_action(batch)
-
-        # Ground-truth actions
-        target_actions = batch["action"]
-
-        # Compare predictions and targets
-        action_prediction_mse = torch.nn.functional.mse_loss(
-            action_output,
-            target_actions[:, 0],
-        )
-
-    return action_prediction_mse
-
 
 def compute_action_metrics(policy, batch):
     """
@@ -214,12 +197,12 @@ def main():
         drop_last=True,
     )
 
-    policy.train()
-    optimizer.zero_grad()
-    micro_step = 0
-    running_loss = 0.0
+    # policy.train()
+    # optimizer.zero_grad()
+    # micro_step = 0
+    # running_loss = 0.0
 
-    opt_step = 0
+    # opt_step = 0
 
     # Checkpointing Code
     # if resume_dir is not None:

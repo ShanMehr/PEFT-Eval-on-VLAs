@@ -17,7 +17,7 @@ from torch.utils.data.distributed import DistributedSampler
 _STOP_REQUESTED = False
 
 # Training Configuration
-MAX_STEPS=10000
+MAX_STEPS = 10000
 
 lora_sp_root = Path("lora-sp")
 if str(lora_sp_root) not in sys.path:
@@ -186,20 +186,19 @@ def _compute_merged_linear_weight_and_bias(
                 base_weight.dtype
             ) if base_bias is not None else None
 
-        if A_t.ndim == 3 and B_t.ndim == 3:
+        if (A_t.ndim == 3 and B_t.ndim == 3) and (
+            A_t.shape[-1] == in_features
+            and B_t.shape[1] == out_features
+            and A_t.shape[0] == B_t.shape[0]
+        ):
             # Bank/expert-structured A: (E, R, in_f), B: (E, out_f, R) or (out_f, E*R)
             # Average across bank/experts as a static fallback if shapes align.
-            if (
-                A_t.shape[-1] == in_features
-                and B_t.shape[1] == out_features
-                and A_t.shape[0] == B_t.shape[0]
-            ):
-                per_expert_delta = torch.einsum("eor,eri->eoi", B_t, A_t) * float(scale)
-                delta_w = per_expert_delta.mean(dim=0)
-                merged_weight = (base_weight + delta_w).to(base_weight.dtype)
-                return merged_weight, base_bias.to(
-                    base_weight.dtype
-                ) if base_bias is not None else None
+            per_expert_delta = torch.einsum("eor,eri->eoi", B_t, A_t) * float(scale)
+            delta_w = per_expert_delta.mean(dim=0)
+            merged_weight = (base_weight + delta_w).to(base_weight.dtype)
+            return merged_weight, base_bias.to(
+                base_weight.dtype
+            ) if base_bias is not None else None
 
     # Fallback if adapter shapes differ: export base weights cleanly so save_pretrained still succeeds
     return base_weight.to(
@@ -334,12 +333,14 @@ def main():
 
     policy.train()
     opt_step = 0
-    print(f"Starting LoRA-SP training from step {opt_step} to {MAX_STEPS}...", flush=True)
+    print(
+        f"Starting LoRA-SP training from step {opt_step} to {MAX_STEPS}...", flush=True
+    )
     while opt_step < MAX_STEPS and not _STOP_REQUESTED:
         if sampler is not None:
-            sampler.set_epoch(step)
+            sampler.set_epoch(opt_step)
         for batch in dataloader:
-            if step >= max_steps:
+            if opt_step >= max_steps:
                 break
             batch = preprocess(batch)
 
@@ -403,21 +404,21 @@ def main():
             #     print(f"step={step} total_loss={total_loss.item():.4f} task_loss={loss.item():.4f}")
 
             log_every = 1  # set to 50 when scale back up to 1000 steps
-            if step % log_every == 0 and local_rank == 0:
+            if opt_step % log_every == 0 and local_rank == 0:
                 print(
-                    f"step={step} total_loss={total_loss.item():.4f} "
+                    f"step={opt_step} total_loss={total_loss.item():.4f} "
                     f"task_loss={loss.item():.4f} spec={spec_loss.item():.4f} "
                     f"bal={bal_loss.item():.4f} z={z_loss.item():.4f}"
                 )
 
-            if step > 0 and step % save_every == 0 and local_rank == 0:
-                save_checkpoint(ckpt_dir, step, policy, optimizer, is_ddp)
+            if opt_step > 0 and opt_step % save_every == 0 and local_rank == 0:
+                save_checkpoint(ckpt_dir, opt_step, policy, optimizer, is_ddp)
 
-            step += 1
+            opt_step += 1
 
     raw_policy = policy.module if is_ddp else policy
     if local_rank == 0:
-        save_checkpoint(ckpt_dir, step, policy, optimizer, is_ddp)
+        save_checkpoint(ckpt_dir, opt_step, policy, optimizer, is_ddp)
         # policy.save_pretrained("./outputs/smolvla_lora_sp_eval")
         export_merged_policy(raw_policy, Path("./outputs/smolvla_lora_sp_eval"))
     if is_ddp:

@@ -18,7 +18,7 @@ BASE_MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
 OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 
-BATCH_SIZE = 10 # set to a higher value like 15
+BATCH_SIZE = 10  # set to a higher value like 15
 GRAD_ACCUM_STEPS = 4
 MAX_STEPS = 10
 LEARNING_RATE = 1e-4
@@ -37,6 +37,7 @@ LORA_DROPOUT = 0.05
 
 # Signal handling
 _STOP_REQUESTED = False
+
 
 def build_delta_timestamps(policy_cfg, fps: float):
     # Calculate delta timestamps for action chunking
@@ -57,13 +58,12 @@ def build_delta_timestamps(policy_cfg, fps: float):
 
 def compute_action_metrics(policy, batch):
     """
-        Compare ground-truth actions with predicted actions.
+    Compare ground-truth actions with predicted actions.
 
-        This function runs periodically during training to measure
-        how accurately the policy predicts robot actions.
+    This function runs periodically during training to measure
+    how accurately the policy predicts robot actions.
     """
     try:
-
         # Switch to infreence mode and clear queus
         policy.eval()
         policy.reset()
@@ -81,7 +81,6 @@ def compute_action_metrics(policy, batch):
             # keep shared timestamps and dimensions of actions
             predicted_actions = predicted_actions[:, :T, :A].float()
             target_actions = target_actions[:, :T, :A].float()
-
 
             # MSE
             squared_error = (predicted_actions - target_actions).square()
@@ -117,6 +116,8 @@ def main():
     MODEL_ID = "HuggingFaceVLA/smolvla_libero"
     DATASET_ID = "lerobot/libero"  # Drop-in replacement dataset
 
+    # current iteration of training loop optimizer
+    opt_step = 0
     cpu_count = os.cpu_count() or 1
     workers = cpu_count // 2
     DEVICE = torch.device(
@@ -142,7 +143,7 @@ def main():
     )
 
     # Build preprocessor/postprocessor
-    preprocess, postprocess = make_pre_post_processors(
+    preprocess, _postprocess = make_pre_post_processors(
         policy.config,
         BASE_MODEL_ID,
         dataset_stats=dataset.meta.stats,
@@ -178,7 +179,7 @@ def main():
 
     def lr_lambda(step: int):
         """
-            Linear warmup for the first WARMUP_STEPS, then cosine decay to 0.1 * initial_lr at MAX_STEPS.
+        Linear warmup for the first WARMUP_STEPS, then cosine decay to 0.1 * initial_lr at MAX_STEPS.
         """
         if step < WARMUP_STEPS:
             return float(step + 1) / float(max(1, WARMUP_STEPS))
@@ -186,7 +187,6 @@ def main():
         return max(0.1, 0.5 * (1.0 + math.cos(math.pi * progress)))
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
-
 
     dataloader = DataLoader(
         dataset,
@@ -212,14 +212,13 @@ def main():
     optimizer.zero_grad()
     micro_step = 0
     running_loss = 0.0
-    running_grad_norm=0.0
+    running_grad_norm = 0.0
 
     print(f"Starting LoRA training from step {opt_step} to {MAX_STEPS}...", flush=True)
 
     while opt_step < MAX_STEPS and not _STOP_REQUESTED:
         # iterate over batches of robot demonstrations
         for raw_batch in dataloader:
-
             # Used for basic inference
             # additionally used for comparing action chunk vs ground truth actions
             batch = preprocess(raw_batch)
@@ -234,12 +233,10 @@ def main():
 
             # store various losses
             if micro_step % GRAD_ACCUM_STEPS == 0:
-
                 # Grad_norm
                 # Clip gradients and capture the total norm to evaluate grad stablitiy
                 grad_norm = torch.nn.utils.clip_grad_norm_(
-                    trainable_params,
-                    max_norm=1.0
+                    trainable_params, max_norm=1.0
                 )
                 running_grad_norm += grad_norm.item()
 
@@ -271,18 +268,15 @@ def main():
 
                 # TODO: aggregate these states in a graph and save to disk
                 if opt_step % 250 == 0:
-                    action_mse, action_mae = compute_action_metrics(
-                        policy,
-                        batch
-                    )
+                    action_mse, action_mae = compute_action_metrics(policy, batch)
 
                     print(
-                        f"Action MSE: {action_mse:.6f} | "
-                        f"Action MAE: {action_mae:.6f}"
+                        f"Action MSE: {action_mse:.6f} | Action MAE: {action_mae:.6f}"
                     )
 
             if opt_step >= MAX_STEPS:
                 break
+
 
 if __name__ == "__main__":
     main()

@@ -260,6 +260,8 @@ def main():
                 )
                 running_grad_norm += grad_norm.item()
 
+
+
                 # clip the gradient
                 torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=1.0)
                 optimizer.step()
@@ -268,19 +270,20 @@ def main():
                 opt_step += 1
 
                 if opt_step % LOG_EVERY_STEPS == 0:
+                    # store the current learning rate
+                    current_lr = scheduler.get_last_lr()[0]
                     avg_loss = running_loss / (LOG_EVERY_STEPS * GRAD_ACCUM_STEPS)
                     vram_gb = torch.cuda.max_memory_allocated(DEVICE) / (1024**3)
                     print(
                         f"Step {opt_step}/{MAX_STEPS} | "
                         f"Flow-Matching Loss: {avg_loss:.4f} | "
                         f"Running Loss: {running_loss:.4f} | "
-                        f"LR: {scheduler.get_last_lr()[0]:.2e} | "
+                        f"LR: {current_lr:.2e} | "
+                        f"Gradient Norm: {grad_norm:.2f} GB",
                         f"Peak VRAM: {vram_gb:.2f} GB",
                         flush=True,
                     )
                     running_loss = 0.0
-
-
                 """
                     Compare gt with actions taken
                     we only compare flow matching expert

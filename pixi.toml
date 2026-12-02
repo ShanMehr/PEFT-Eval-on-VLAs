@@ -35,7 +35,7 @@ peft = ">=0.21.2, <0.22"
 # Utilities
 jupyterlab = "jupyter lab"
 lint = "ruff check . --fix"
-format = "ruff format ."
+format = "ruff format . && ruff check . --fix"
 
 # mainly for hive machine
 register-cuda-kernel = 'python3 -m ipykernel install --user --name="ecs-271" --display-name="Python (Pixi CUDA)"'

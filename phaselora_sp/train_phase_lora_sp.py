@@ -130,7 +130,6 @@ Directory: PhaseLoRA/src/openpi/models_pytorch/gemma_pytorch.py
 class PhaseLoRAConfig:
     rank: int = 16
     alpha: float = 16.0
-    # TODO: consider only targetting attention
     attn_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
     mlp_targets: tuple[str, ...] = ("gate_proj", "up_proj", "down_proj")
     # Embodiment adaptation and inference replanning

@@ -41,10 +41,10 @@ format = "ruff format ."
 register-cuda-kernel = 'python3 -m ipykernel install --user --name="ecs-271" --display-name="Python (Pixi CUDA)"'
 
 # Dataset-Training
-train-lora = "python3 -m lora.train_lora"
+train_lora = "python3 -m lora.train_lora"
 
 # Reinforcement-Learning-Environment
-train-rl-lora = "python3 -m simulation.smol-train-lora-rl"
+train_rl_lora = "python3 -m simulation.smol-train-lora-rl"
 
 # --- CUDA Feature ---
 [feature.cuda]

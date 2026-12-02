@@ -55,6 +55,7 @@ spec.loader.exec_module(lora_msp_mod)
 LoraMSPConfig = lora_msp_mod.LoraMSPConfig
 LoraMSPLinear = lora_msp_mod.LoraMSPLinear
 
+
 def apply_lora_sp(
     model: torch.nn.Module,
     target_prefixes: tuple[str, ...],
@@ -82,8 +83,6 @@ def apply_lora_sp(
                 # module.update_router_weight_ema_flag = False
                 wrapped.update_router_weight_ema_flag = False
                 setattr(parent, attr_name, wrapped)
-
-
 
 
 class PhaseLoRARouting:

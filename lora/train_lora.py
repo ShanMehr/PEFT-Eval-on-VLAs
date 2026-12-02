@@ -40,7 +40,9 @@ def main():
         bias="none",
     )
 
-    policy.model.vlm_with_expert = get_peft_model(policy.model.vlm_with_expert, lora_config)
+    policy.model.vlm_with_expert = get_peft_model(
+        policy.model.vlm_with_expert, lora_config
+    )
     policy.eval()
 
     trainable_params = sum(p.numel() for p in policy.parameters() if p.requires_grad)
@@ -64,7 +66,6 @@ def main():
         shuffle=False,
         num_workers=0,
     )
-
 
     # Batch Inference loop
 
@@ -149,7 +150,6 @@ def main():
     print(f"\nOffline metrics over {len(mean_squared_error_losses)} batches:")
     print(f"  Mean Squared Error Loss: {np.mean(mean_squared_error_losses):.5f}")
     print(f"  Mean Absolute Error Loss : {np.mean(l1_losses):.5f}")
-
 
 
 if __name__ == "__main__":

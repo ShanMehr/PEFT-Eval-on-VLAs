@@ -13,9 +13,9 @@ from peft import LoraConfig, PeftModel, get_peft_model
 from torch import nn
 from torch.utils.data import DataLoader
 
-BASE_MODEL_ID = "lerobot/smolvla_base"
+BASE_MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
-OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero")
+OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 
 BATCH_SIZE = 16
 GRAD_ACCUM_STEPS = 4
@@ -194,6 +194,7 @@ def save_qlora_checkpoint(
 
 
 def main():
+    losses = []
     assert torch.cuda.is_available(), "QLoRA training requires a CUDA GPU."
     register_signal_handlers()
     device = torch.device("cuda")
@@ -337,6 +338,7 @@ def main():
                     batch[dst_key] = batch[src_key]
 
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                # TODO: Keep track of this loss
                 loss, _ = policy.forward(batch)
                 scaled_loss = loss / GRAD_ACCUM_STEPS
 

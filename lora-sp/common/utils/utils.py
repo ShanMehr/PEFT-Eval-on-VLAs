@@ -202,8 +202,10 @@ def say(text, blocking=False):
         cmd = [
             "PowerShell",
             "-Command",
-            ("Add-Type -AssemblyName System.Speech; "
-            f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{text}')"),
+            (
+                "Add-Type -AssemblyName System.Speech; "
+                f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{text}')"
+            ),
         ]
 
     else:

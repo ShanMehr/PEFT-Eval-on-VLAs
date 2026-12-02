@@ -58,7 +58,6 @@ def eval_main(cfg: EvalRealTimeOursPipelineConfig):
     # )
 
 
-
 if __name__ == "__main__":
     init_logging()
     eval_main()

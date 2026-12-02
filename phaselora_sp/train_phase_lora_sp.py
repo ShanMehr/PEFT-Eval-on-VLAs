@@ -1,4 +1,6 @@
+import importlib.util
 import inspect
+import sys
 import types
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass

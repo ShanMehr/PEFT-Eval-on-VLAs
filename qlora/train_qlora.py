@@ -194,10 +194,10 @@ def save_qlora_checkpoint(
 
 
 def main():
-    losses = []
     assert torch.cuda.is_available(), "QLoRA training requires a CUDA GPU."
     register_signal_handlers()
-    device = torch.device("cuda")
+    DEVICE = torch.device("cuda")
+    device = DEVICE
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     # resume from latest from output_{step_count}
@@ -222,7 +222,7 @@ def main():
         policy.config,
         BASE_MODEL_ID,
         dataset_stats=dataset.meta.stats,
-        preprocessor_overrides={"device_processor": {"device": str(device)}},
+        preprocessor_overrides={"device_processor": {"device": str(DEVICE)}},
     )
 
     # Quantize to 4 bit

@@ -16,6 +16,9 @@ from torch.utils.data.distributed import DistributedSampler
 # Signal handling
 _STOP_REQUESTED = False
 
+# Training Configuration
+MAX_STEPS=10000
+
 lora_sp_root = Path("lora-sp")
 if str(lora_sp_root) not in sys.path:
     sys.path.insert(0, str(lora_sp_root))
@@ -330,7 +333,7 @@ def main():
     )
 
     policy.train()
-    step = 0
+    opt_step = 0
     print(f"Starting LoRA-SP training from step {opt_step} to {MAX_STEPS}...", flush=True)
     while opt_step < MAX_STEPS and not _STOP_REQUESTED:
         if sampler is not None:

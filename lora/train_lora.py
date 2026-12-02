@@ -54,6 +54,79 @@ def build_delta_timestamps(policy_cfg, fps: float):
     # outputs an array of timestamps for each action step in the chunk
     return {"action": [step_idx / fps for step_idx in range(chunk_size)]}
 
+def compute_action_prediction_loss(policy, batch):
+    # Compute the action prediction loss for a given batch
+    with torch.no_grad():
+    # Generate predicted action chunk
+        action_output = policy.select_action(batch)
+
+        # Ground-truth actions
+        target_actions = batch["action"]
+
+        # Compare predictions and targets
+        action_prediction_mse = torch.nn.functional.mse_loss(
+            action_output,
+            target_actions[:, 0],
+        )
+
+    return action_prediction_mse
+
+
+def compute_action_metrics(policy, batch):
+    """
+        Compare ground-truth actions with predicted actions.
+
+        This function runs periodically during training to measure
+        how accurately the policy predicts robot actions.
+    """
+    try:
+
+        # Switch to infreence mode and clear queus
+        policy.eval()
+        policy.reset()
+
+        # we dont need gradients
+        with torch.inference_mode():
+            # get actions
+            predicted_actions = policy.predict_action_chunk(batch)
+            target_actions = batch["action"]
+
+            # Align dimensions
+            T = min(predicted_actions.shape[1], target_actions.shape[1])
+            A = min(predicted_actions.shape[2], target_actions.shape[2])
+
+            # keep shared timestamps and dimensions of actions
+            predicted_actions = predicted_actions[:, :T, :A].float()
+            target_actions = target_actions[:, :T, :A].float()
+
+
+            # MSE
+            squared_error = (predicted_actions - target_actions).square()
+
+            # MAE
+            absolute_error = (predicted_actions - target_actions).abs()
+
+            # Ignore padded timesteps, some seqs shorter than chunk
+            action_is_pad = batch.get("action_is_pad")
+
+            if action_is_pad is not None:
+                mask = (~action_is_pad[:, :T]).unsqueeze(-1)
+                mask = mask.expand_as(squared_error)
+
+                denominator = mask.sum().clamp_min(1)
+
+                mse = (squared_error * mask).sum() / denominator
+                mae = (absolute_error * mask).sum() / denominator
+            else:
+                mse = squared_error.mean()
+                mae = absolute_error.mean()
+
+        return mse.item(), mae.item()
+
+    finally:
+        # continue training
+        policy.train()
+
 
 def main():
     # Config and Device setup
@@ -83,7 +156,7 @@ def main():
     )
 
     # Build preprocessor/postprocessor
-    preprocess, _postprocess = make_pre_post_processors(
+    preprocess, postprocess = make_pre_post_processors(
         policy.config,
         BASE_MODEL_ID,
         dataset_stats=dataset.meta.stats,
@@ -158,15 +231,18 @@ def main():
     while opt_step < MAX_STEPS and not _STOP_REQUESTED:
         # iterate over batches of robot demonstrations
         for raw_batch in dataloader:
+
+            # Used for basic inference
+            # additionally used for comparing action chunk vs ground truth actions
             batch = preprocess(raw_batch)
 
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                loss, _ = policy.forward(batch)
-                scaled_loss = loss / GRAD_ACCUM_STEPS
+                flow_matching_loss, _ = policy.forward(batch)
+                scaled_loss = flow_matching_loss / GRAD_ACCUM_STEPS
 
             # backprpopagate
             scaled_loss.backward()
-            running_loss += loss.item()
+            running_loss += flow_matching_loss.item()
 
             # store various losses
             if micro_step % GRAD_ACCUM_STEPS == 0:
@@ -190,8 +266,27 @@ def main():
                     )
                     running_loss = 0.0
 
+            """
+                Compare gt with actions taken
+                we only compare flow matching expert
+                we pause executino and run inference on a batch once in a while
+            """
+            if opt_step % 250 == 0:
+                action_mse, action_mae = compute_action_metrics(
+                    policy,
+                    batch
+                )
+
+                print(
+                    f"Action MSE: {action_mse:.6f} | "
+                    f"Action MAE: {action_mae:.6f}"
+                )
+
             if opt_step >= MAX_STEPS:
                 break
+
+
+
 
 
 if __name__ == "__main__":

@@ -197,7 +197,6 @@ def main():
     assert torch.cuda.is_available(), "QLoRA training requires a CUDA GPU."
     register_signal_handlers()
     DEVICE = torch.device("cuda")
-    device = DEVICE
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     # resume from latest from output_{step_count}
@@ -267,7 +266,7 @@ def main():
             param.data = param.data.to(torch.bfloat16)
             param.requires_grad = True
 
-    policy.to(device)
+    policy.to(DEVICE)
     policy.model.vlm_with_expert.print_trainable_parameters()
 
     trainable_params = [p for p in policy.parameters() if p.requires_grad]
@@ -355,7 +354,7 @@ def main():
 
                 if opt_step % LOG_EVERY_STEPS == 0:
                     avg_loss = running_loss / (LOG_EVERY_STEPS * GRAD_ACCUM_STEPS)
-                    vram_gb = torch.cuda.max_memory_allocated(device) / (1024**3)
+                    vram_gb = torch.cuda.max_memory_allocated(DEVICE) / (1024**3)
                     print(
                         f"Step {opt_step}/{MAX_STEPS} | "
                         f"Flow-Matching Loss: {avg_loss:.4f} | "

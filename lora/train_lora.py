@@ -161,7 +161,6 @@ def main():
             batch = preprocess(raw_batch)
 
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                # TODO: Keep track of this loss
                 loss, _ = policy.forward(batch)
                 scaled_loss = loss / GRAD_ACCUM_STEPS
 

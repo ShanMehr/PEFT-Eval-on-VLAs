@@ -336,7 +336,6 @@ class PhaseLoRARouter(nn.Module):
         route_pe = torch.stack([torch.sigmoid(p_logit), torch.sigmoid(e_logit)], dim=-1)
         return route_pe, e_logit
 
-
     def reset(self) -> None:
         """
         Reset the internal action history buffer for a new episode.
@@ -821,10 +820,6 @@ def main():
     BATCH_SIZE = 2
     NUM_STEPS = 100
     LR = 1e-4
-    RENAME_MAP = {
-        "observation.images.image": "observation.images.camera1",
-        "observation.images.image2": "observation.images.camera2",
-    }
 
     # Load metadata first so we can sync policy feature shapes before creating processors
     meta = LeRobotDatasetMetadata(REPO_ID)

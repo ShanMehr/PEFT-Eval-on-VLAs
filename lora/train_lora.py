@@ -253,17 +253,13 @@ def main():
             if micro_step % GRAD_ACCUM_STEPS == 0:
 
                 # Grad_norm
-                # Clip gradients and capture the total norm BEFORE clipping.
+                # Clip gradients and capture the total norm to evaluate grad stablitiy
                 grad_norm = torch.nn.utils.clip_grad_norm_(
                     trainable_params,
                     max_norm=1.0
                 )
                 running_grad_norm += grad_norm.item()
 
-
-
-                # clip the gradient
-                torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=1.0)
                 optimizer.step()
                 scheduler.step()
                 optimizer.zero_grad()

@@ -55,6 +55,24 @@ pixi run -e {macos,cuda} test-tensor-batching
 pixi run -e {macos,cuda} test-mock-action-smolvla
 ```
 
+# Macos Instructions:
+Note: You may need to run with the ```--frozen``` flag
+This is because the pixi.toml and most of the configuration was generated for a nvidia based system with cuda.
+Commands to be run are stored in the ```pixi.toml``` under
+```
+## LOOK HERE TO SEE WHAT COMMANDS TO RUN
+[tasks]
+````
+Example:
+```
+pixi run -e macos --frozen install
+
+# Sample Command
+pixi run -e macos --frozen lint
+```
+
+
+
 For other systems
 
 ```bash
@@ -96,10 +114,4 @@ rclone copy mybox:/BackupFolder/file.txt ./localdir
 
 # Sync a folder (mirror changes):
 rclone sync ./localdir mybox:/RemoteDir --progress
-```
-
-```
-Adapted from PhaseLora
-from path:
-/Users/sanner/Coding/PEFT-Eval-on-VLAs/PhaseLoRA/src/openpi/models_pytorch/gemma_pytorch.py
 ```

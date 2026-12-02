@@ -237,7 +237,8 @@ def main():
             batch = preprocess(raw_batch)
 
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                flow_matching_loss, _ = policy.forward(batch)
+                flow_matching_loss, value_outputted = policy.forward(batch)
+                print(value_outputted)
                 scaled_loss = flow_matching_loss / GRAD_ACCUM_STEPS
 
             # backprpopagate
@@ -286,10 +287,6 @@ def main():
 
             if opt_step >= MAX_STEPS:
                 break
-
-
-
-
 
 if __name__ == "__main__":
     main()

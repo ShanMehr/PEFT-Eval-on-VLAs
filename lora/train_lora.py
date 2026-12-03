@@ -15,6 +15,7 @@ from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.policies.factory import make_pre_post_processors
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 from peft import LoraConfig, get_peft_model
+from peft.utils.save_and_load import load_peft_weights, set_peft_model_state_dict
 from torch.utils.data import DataLoader
 
 warnings.filterwarnings("ignore")
@@ -241,6 +242,9 @@ def save_lora_checkpoint(
     optimizer: torch.optim.Optimizer | None = None,
     scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
     opt_step: int = 0,
+    training_stats: Evaluation_Statistics | None = None,
+    running_loss: float = 0.0,
+    running_loss_count: int = 0,
 ):
     tmp_dir = save_dir.parent / f".{save_dir.name}.tmp"
     if tmp_dir.exists():
@@ -255,6 +259,9 @@ def save_lora_checkpoint(
     if optimizer is not None and scheduler is not None:
         training_state = {
             "opt_step": opt_step,
+            "training_stats": vars(training_stats) if training_stats is not None else None,
+            "running_loss": running_loss,
+            "running_loss_count": running_loss_count,
             "optimizer": optimizer.state_dict(),
             "scheduler": scheduler.state_dict(),
             "cpu_rng_state": torch.get_rng_state(),
@@ -269,6 +276,53 @@ def save_lora_checkpoint(
     tmp_dir.rename(save_dir)
 
     print(f"Saved LoRA checkpoint to {save_dir} (step {opt_step})", flush=True)
+
+
+def find_latest_checkpoint(output_dir: Path) -> Path | None:
+    if not output_dir.is_dir():
+        return None
+
+    candidates = []
+    for path in output_dir.iterdir():
+        if not path.is_dir():
+            continue
+        if path.name == "checkpoint_final":
+            if not (path / "training_state.pt").is_file():
+                continue
+            state = torch.load(path / "training_state.pt", map_location="cpu", weights_only=True)
+            step = int(state["opt_step"])
+        elif path.name.startswith("step_") and path.name[5:].isdigit():
+            step = int(path.name[5:])
+        else:
+            continue
+        adapter = path / "lora_adapter"
+        if (path / "training_state.pt").is_file() and (adapter / "adapter_config.json").is_file() and (
+            (adapter / "adapter_model.safetensors").is_file() or (adapter / "adapter_model.bin").is_file()
+        ):
+            candidates.append((step, path.name == "checkpoint_final", path))
+
+    return max(candidates)[2] if candidates else None
+
+
+def load_lora_checkpoint(policy, optimizer, scheduler, resume_dir: Path):
+    # Load into existing adapter parameters; do not replace the module,
+    # since the optimizer already holds references to those parameters.
+    state = torch.load(resume_dir / "training_state.pt", map_location="cpu", weights_only=True)
+    adapter = policy.model.vlm_with_expert
+    weights = load_peft_weights(str(resume_dir / "lora_adapter"), device="cpu")
+    result = set_peft_model_state_dict(adapter, weights, adapter_name="default")
+    missing_lora = [key for key in result.missing_keys if "lora_" in key]
+    if missing_lora or result.unexpected_keys:
+        raise RuntimeError(f"Incompatible LoRA checkpoint: missing={missing_lora}, unexpected={result.unexpected_keys}")
+
+    optimizer.load_state_dict(state["optimizer"])
+    scheduler.load_state_dict(state["scheduler"])
+    torch.set_rng_state(state["cpu_rng_state"])
+    if torch.cuda.is_available() and state.get("cuda_rng_state") is not None:
+        torch.cuda.set_rng_state(state["cuda_rng_state"])
+
+    print(f"Resumed checkpoint {resume_dir} at step {state['opt_step']}", flush=True)
+    return state
 
 
 def train_smolvla(
@@ -359,15 +413,24 @@ def train_smolvla(
         drop_last=False,
     )
 
-    # Checkpointing Code
-    # if resume_dir is not None:
-    #     pass
-
     policy.train()
     optimizer.zero_grad()
     micro_step = 0
     running_loss = 0.0
     running_loss_count = 0
+
+    resume_dir = None if NO_RESUME else find_latest_checkpoint(OUTPUT_DIR)
+    if resume_dir is not None:
+        state = load_lora_checkpoint(policy, optimizer, scheduler, resume_dir)
+        opt_step = int(state["opt_step"])
+        if state.get("training_stats") is not None:
+            training_stats = Evaluation_Statistics(**state["training_stats"])
+            action_steps = training_stats.action_metric_count
+        else:
+            print("Checkpoint has no saved metric history; metrics restart here.", flush=True)
+        running_loss = state.get("running_loss", 0.0)
+        running_loss_count = state.get("running_loss_count", 0)
+        del state
 
     print(f"Starting LoRA training from step {opt_step} to {MAX_STEPS}...", flush=True)
     while opt_step < MAX_STEPS and not _STOP_REQUESTED:
@@ -428,17 +491,6 @@ def train_smolvla(
                 # PROGRESS THE OPTIMIZER
                 opt_step += 1
 
-                if opt_step % SAVE_EVERY_STEPS == 0:
-                    save_lora_checkpoint(
-                        policy,
-                        train_preprocess,
-                        _postprocess,
-                        OUTPUT_DIR / f"step_{opt_step}",
-                        optimizer=optimizer,
-                        scheduler=scheduler,
-                        opt_step=opt_step,
-                    )
-
                 if _STOP_REQUESTED:
                     save_lora_checkpoint(
                         policy,
@@ -448,9 +500,13 @@ def train_smolvla(
                         optimizer=optimizer,
                         scheduler=scheduler,
                         opt_step=opt_step,
+                        training_stats=training_stats,
+                        running_loss=running_loss,
+                        running_loss_count=running_loss_count,
                     )
                     print("Cleanly exited after emergency checkpoint.", flush=True)
 
+                    training_stats.total_steps = opt_step
                     return training_stats
 
                 if opt_step % LOG_EVERY_STEPS == 0:
@@ -464,7 +520,7 @@ def train_smolvla(
 
                     # store the current learning rate
                     # current_lr = scheduler.get_last_lr()[0]
-                    avg_loss = running_loss / (LOG_EVERY_STEPS * GRAD_ACCUM_STEPS)
+                    avg_loss = running_loss / max(1, running_loss_count)
 
                     # accumulate som stats
                     training_stats.peak_vram_gb = peak_vram_gb
@@ -514,8 +570,24 @@ def train_smolvla(
                     )
                     training_stats.avg_val_losses.append(val_average_loss)
 
+                if opt_step % SAVE_EVERY_STEPS == 0:
+                    save_lora_checkpoint(
+                        policy,
+                        train_preprocess,
+                        _postprocess,
+                        OUTPUT_DIR / f"step_{opt_step}",
+                        optimizer=optimizer,
+                        scheduler=scheduler,
+                        opt_step=opt_step,
+                        training_stats=training_stats,
+                        running_loss=running_loss,
+                        running_loss_count=running_loss_count,
+                    )
+
+
             if opt_step >= MAX_STEPS:
                 break
+    training_stats.total_steps = opt_step
     save_lora_checkpoint(
         policy,
         train_preprocess,
@@ -524,8 +596,10 @@ def train_smolvla(
         optimizer=optimizer,
         scheduler=scheduler,
         opt_step=opt_step,
+        training_stats=training_stats,
+        running_loss=running_loss,
+        running_loss_count=running_loss_count,
     )
-    training_stats.total_steps = opt_step
     return training_stats
 
 
@@ -724,7 +798,7 @@ def evaluation_run(rank: int = 16):
         num_workers=workers,
         device_str=device_str,
     )
-    test_statistics = None
+    test_statistics  = None
     if not _STOP_REQUESTED:
         test_statistics: Evaluation_Statistics = test_smolvla(
             policy=smolvla,

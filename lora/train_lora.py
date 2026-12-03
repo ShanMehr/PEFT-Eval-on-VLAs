@@ -26,6 +26,7 @@ GRAD_ACCUM_STEPS = 4
 MAX_STEPS = 10  # to a higher value like 5000 or 10000
 LEARNING_RATE = 1e-4
 WARMUP_STEPS = 500
+SPLIT_SEED = 43  # set to random number
 SAVE_EVERY_STEPS = 1000  # 2500 takes too long about 20 minutes
 LOG_EVERY_STEPS = 50
 
@@ -133,7 +134,7 @@ def optimize_cuda_configuration():
 
 
 @dataclass
-class TrainingStatistics:
+class Evaluation_Statistics:
     # Running Stats
     avg_loss: float = 0
     total_steps: int = MAX_STEPS
@@ -151,8 +152,8 @@ class TrainingStatistics:
     peak_vram_gb: float = 0
 
 
-def train(episodes: list):
-    training_stats = TrainingStatistics()
+def train_smolvla(episodes: list):
+    training_stats = Evaluation_Statistics()
     # Config and Device setup
     os.cpu_count()
     MODEL_ID = "HuggingFaceVLA/smolvla_libero"
@@ -238,7 +239,7 @@ def train(episodes: list):
         batch_size=BATCH_SIZE,
         shuffle=True,
         num_workers=workers,
-        pin_memory=True if device_str == "cuda" else False,
+        pin_memory=device_str == "cuda",
         drop_last=True,
     )
 
@@ -250,8 +251,6 @@ def train(episodes: list):
     optimizer.zero_grad()
     micro_step = 0
     running_loss = 0.0
-    running_loss_gpu = torch.zeros((), device=DEVICE)
-
     running_loss_count = 0
 
     print(f"Starting LoRA training from step {opt_step} to {MAX_STEPS}...", flush=True)
@@ -360,7 +359,7 @@ def train(episodes: list):
 
                     print(
                         f"Action MSE: {action_mse:.6f} | Action MAE: {action_mae:.6f}",
-                        flush=True
+                        flush=True,
                     )
 
             if opt_step >= MAX_STEPS:
@@ -370,8 +369,15 @@ def train(episodes: list):
     return training_stats
 
 
+def validation_smolvla(episodes: list):
+    pass
+
+
+def test_smolva(episodes: list):
+    pass
+
+
 def main():
-    SPLIT_SEED = 43 # set to random number
 
     # Load metadata
     meta_dataset = LeRobotDataset(DATASET_ID)
@@ -400,7 +406,13 @@ def main():
     print(f"Validation: {len(validation_episodes)}")
     print(f"Test: {len(test_episodes)}")
 
-    train(episodes=train_episodes)
+    training_statistics: Evaluation_Statistics = train_smolvla(episodes=train_episodes)
+    validation_statistics: Evaluation_Statistics = validation_smolvla(
+        episodes=validation_episodes
+    )
+    test_statistics: Evaluation_Statistics = test_smolva(episodes=test_episodes)
+
+    print(training_statistics, validation_statistics, test_statistics)
 
 
 if __name__ == "__main__":

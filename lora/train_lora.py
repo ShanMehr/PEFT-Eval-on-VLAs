@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import signal
 import sys
 import warnings
 from contextlib import nullcontext
@@ -42,6 +43,22 @@ LORA_DROPOUT = 0.05
 # Signal handling
 _STOP_REQUESTED = False
 
+def _handle_signal(signum, frame):
+    """
+    Handle SIGTERM & SIGWARN
+    UCD Hive HPC sends SIGTERM before SIGKILL when we are about to run out of time
+    """
+    global _STOP_REQUESTED
+    print(
+        f"\nReceived signal {signum}. Saving checkpoint after current step...",
+        flush=True,
+    )
+    _STOP_REQUESTED = True
+
+
+def register_signal_handlers():
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
+        signal.signal(sig, _handle_signal)
 
 def build_delta_timestamps(policy_cfg, fps: float):
     # Calculate delta timestamps for action chunking
@@ -193,6 +210,8 @@ def train_smolvla(
     opt_step = 0
     action_steps = 0
     DEVICE = torch.device(device=device_str)
+    # handle hive signal, we only really care about training, cause that takes the longest
+    register_signal_handlers()
 
     # only use 10 action steps of the action chunk, chunk size is typically 50
     policy.config.n_action_steps = 10

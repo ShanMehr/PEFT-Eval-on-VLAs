@@ -39,11 +39,6 @@ ACTION_METRIC_LOSS_INTERVAL = (
 )
 ACTION_CHUNK_SIZE = 50
 
-
-DRY_RUN = "--dry-run" in sys.argv
-NO_RESUME = "--no-resume" in sys.argv
-# EPISODES = [0, 1, 2, 3] if DRY_RUN else None
-
 LORA_R = 16
 LORA_ALPHA = 32
 LORA_DROPOUT = 0.05
@@ -51,6 +46,11 @@ LEARNING_RATE = 1e-4
 
 # Signal handling
 _STOP_REQUESTED = False
+
+
+DRY_RUN = "--dry-run" in sys.argv
+NO_RESUME = "--no-resume" in sys.argv
+# EPISODES = [0, 1, 2, 3] if DRY_RUN else None
 
 
 def _handle_signal(signum, frame):

@@ -615,7 +615,7 @@ def train_smolvla(
     )
     validation_dataset = LeRobotDataset(
         DATASET_ID,
-        episodes=train_episodes,
+        episodes=val_episodes,
         delta_timestamps=validation_delta_time_steps,
     )
 
@@ -741,7 +741,7 @@ def train_smolvla(
                     """
                     print("Computing Action Metrics")
                     action_mse, action_mae = compute_action_metrics(policy, batch)
-                    action_mse, action_mae = 0, 0
+                    #action_mse, action_mae = 0, 0 # I think this line might be resetting them back to zero
 
                     # append losses to list of losses
                     training_stats.action_mae_losses.append(action_mae)

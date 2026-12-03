@@ -26,7 +26,7 @@ OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 
 
 # Paramters for Training
-BATCH_SIZE = 100  # set to a higher value like 15
+BATCH_SIZE = 20  # set to a higher value like 15
 GRAD_ACCUM_STEPS = 4
 MAX_STEPS = 8000  # to a higher value like 5000 or 10000
 WARMUP_STEPS = 500  # NUMBER OF warmup steps for learning rate
@@ -564,10 +564,9 @@ def validate_smolvla(
                 total_loss += loss.detach().float().item() * batch_size
                 total_samples += batch_size
 
-        #avg_val_loss = total_loss / max(1, total_samples)
-        
+        # avg_val_loss = total_loss / max(1, total_samples)
 
-        #return avg_val_loss
+        # return avg_val_loss
     policy.train(was_training)
     avg_validation_loss = total_loss / max(1, total_samples)
 
@@ -716,13 +715,16 @@ def evaluation_run(rank: int = 16):
 
     smolvla: SmolVLAPolicy = construct_smolvla_policy_lora(rank=rank)
 
-    test_statistics: Evaluation_Statistics = test_smolvla(
-        smolvla, episodes=test_episodes, num_workers=workers, device_str=device_str
-    )
     training_statistics: Evaluation_Statistics = train_smolvla(
-        smolvla,
+        policy=smolvla,
         train_episodes=train_episodes,
         val_episodes=validation_episodes,
+        num_workers=workers,
+        device_str=device_str,
+    )
+    test_statistics: Evaluation_Statistics = test_smolvla(
+        policy=smolvla,
+        episodes=test_episodes,
         num_workers=workers,
         device_str=device_str,
     )
@@ -737,19 +739,16 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     test_stats: Contains the Testing Stats
     """
     if train_stats:
-        with open(
-            "./outputs/training/qlora_train_evaluation_statistics.json", "w"
-        ) as f:
+        with open("./outputs/training/lora_train_evaluation_statistics.json", "w") as f:
             json.dump(vars(train_stats), f, indent=4)
     if test_stats:
-        with open("./outputs/training/qlora_test_evaluation_statistics.json", "w") as f:
+        with open("./outputs/training/lora_test_evaluation_statistics.json", "w") as f:
             json.dump(vars(test_stats), f, indent=4)
 
 
 def main():
     # vary the rank
-    #evaluation_run(rank=LORA_R)
-    train_smolvla()
+    evaluation_run(rank=LORA_R)
 
 
 if __name__ == "__main__":

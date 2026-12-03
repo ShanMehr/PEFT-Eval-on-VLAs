@@ -156,7 +156,6 @@ def find_latest_checkpoint(output_dir: Path) -> Path | None:
     candidates.sort(key=lambda x: x[0])
     return candidates[-1][1]
 
-
 def save_qlora_checkpoint(
     policy: SmolVLAPolicy,
     preprocess,
@@ -196,6 +195,10 @@ def save_qlora_checkpoint(
             else None,
         }
         torch.save(training_state, tmp_dir / "training_state.pt")
+
+    if save_dir.exists():
+        shutil.rmtree(save_dir)
+    tmp_dir.rename(save_dir)
 
     print(f"Saved QLoRA checkpoint to {save_dir} (step {opt_step})", flush=True)
 

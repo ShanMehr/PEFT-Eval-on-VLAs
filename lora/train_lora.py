@@ -450,6 +450,7 @@ def train_smolvla(
                         opt_step=opt_step,
                     )
                     print("Cleanly exited after emergency checkpoint.", flush=True)
+
                     return training_stats
 
                 if opt_step % LOG_EVERY_STEPS == 0:
@@ -716,15 +717,15 @@ def evaluation_run(rank: int = 16):
 
     smolvla: SmolVLAPolicy = construct_smolvla_policy_lora(rank=rank)
 
+    training_statistics: Evaluation_Statistics = train_smolvla(
+        policy=smolvla,
+        train_episodes=train_episodes,
+        val_episodes=validation_episodes,
+        num_workers=workers,
+        device_str=device_str,
+    )
+    training_statistics = None
     if not _STOP_REQUESTED:
-        training_statistics: Evaluation_Statistics = train_smolvla(
-            policy=smolvla,
-            train_episodes=train_episodes,
-            val_episodes=validation_episodes,
-            num_workers=workers,
-            device_str=device_str,
-        )
-    else:
         test_statistics: Evaluation_Statistics = test_smolvla(
             policy=smolvla,
             episodes=test_episodes,

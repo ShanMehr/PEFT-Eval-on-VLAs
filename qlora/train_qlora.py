@@ -199,6 +199,10 @@ def save_qlora_checkpoint(
         }
         torch.save(training_state, tmp_dir / "training_state.pt")
 
+    if save_dir.exists():
+        shutil.rmtree(save_dir)
+    tmp_dir.rename(save_dir)
+
     print(f"Saved QLoRA checkpoint to {save_dir} (step {opt_step})", flush=True)
 
 
@@ -231,7 +235,7 @@ def optimize_cuda_configuration():
     bf16_supported = torch.cuda.is_bf16_supported()
     print("BF16 Supported:", bf16_supported)
 
-    return torch.device("cuda")
+    return "cuda"
 
 
 @dataclass
@@ -266,6 +270,7 @@ def compute_action_metrics(policy, batch, device):
     how accurately the policy predicts robot actions.
     """
     print("Computing Action Metrics")
+    was_training = policy.training
     try:
         # Switch to infreence mode and clear queus
         policy.eval()
@@ -319,7 +324,7 @@ def compute_action_metrics(policy, batch, device):
 
     finally:
         # continue training
-        policy.train()
+        policy.train(was_training)
 
 
 def validate_smolvla(
@@ -328,8 +333,6 @@ def validate_smolvla(
     validation_dataloader,
     validation_dataset_preprocessor,
     device_str: str,
-    device: str,
-    workers: int = 0,
 ) -> float:
     print("Validating Model", flush=True)
     DEVICE = torch.device(device=device_str)
@@ -436,8 +439,7 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
 
             with amp_context:
                 loss, _ = policy.forward(batch)
-                action_mse, action_mae = compute_action_metrics(policy, batch, DEVICE)
-
+            action_mse, action_mae = compute_action_metrics(policy, batch, DEVICE)
             loss_value = loss.detach().float().item()
             batch_size = batch["action"].shape[0]
 
@@ -450,8 +452,8 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
             if isinstance(action_mae, torch.Tensor):
                 action_mae = action_mae.item()
 
-            total_mse += action_mse * batch_size
-            total_mae += action_mae * batch_size
+            # total_mse += action_mse * batch_size
+            # total_mae += action_mae * batch_size
 
             test_stats.action_mse_losses.append(action_mse)
             test_stats.action_mae_losses.append(action_mae)
@@ -463,8 +465,6 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
                 f"MAE: {action_mae:.6f}",
                 flush=True,
             )
-            if batch_index == 10:
-                return test_stats
 
     return test_stats
 
@@ -789,7 +789,6 @@ def train_smolvla(
                         validation_dataloader,
                         validation_preprocess,
                         device_str,
-                        num_workers,
                     )
                     training_stats.avg_val_losses.append(val_average_loss)
 
@@ -816,7 +815,8 @@ def train_smolvla(
                         opt_step=opt_step,
                     )
                     print("Cleanly exited after emergency checkpoint.", flush=True)
-                    return
+                    training_stats.total_steps = opt_step
+                    return training_stats
 
             if opt_step >= MAX_STEPS:
                 break
@@ -875,9 +875,14 @@ def evaluation_run(rank: int = 16):
         num_workers=workers,
         device_str=device_str,
     )
-    test_statistics: Evaluation_Statistics = test_smolvla(
-        smolvla, episodes=test_episodes, num_workers=workers, device_str=device_str
-    )
+    training_statistics = None
+    if not _STOP_REQUESTED:
+        test_statistics: Evaluation_Statistics = test_smolvla(
+            policy=smolvla,
+            episodes=test_episodes,
+            num_workers=workers,
+            device_str=device_str,
+        )
 
     dump_stats(train_stats=training_statistics, test_stats=test_statistics)
 

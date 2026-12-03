@@ -354,16 +354,16 @@ def train_smolvla(
                 # PROGRESS THE OPTIMIZER
                 opt_step += 1
 
-                avg_training_loss = validate_smolvla(
-                    policy,
-                    val_episodes,
-                    validation_dataloader,
-                    val_preprocessor,
-                    device_str,
-                    DEVICE,
-                    num_workers,
-                )
-                training_stats.avg_val_losses.append(avg_training_loss)
+                # avg_training_loss = validate_smolvla(
+                #     policy,
+                #     val_episodes,
+                #     validation_dataloader,
+                #     val_preprocessor,
+                #     device_str,
+                #     DEVICE,
+                #     num_workers,
+                # )
+                # training_stats.avg_val_losses.append(avg_training_loss)
 
                 if opt_step % LOG_EVERY_STEPS == 0:
                     if DEVICE.type == "cuda":

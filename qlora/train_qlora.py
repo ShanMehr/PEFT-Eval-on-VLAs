@@ -447,10 +447,10 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     test_stats: Contains the Testing Stats
     """
     if train_stats:
-        with open("./lora_train_evaluation_statistics.json", "w") as f:
+        with open("./qlora_train_evaluation_statistics.json", "w") as f:
             json.dump(vars(train_stats), f, indent=4)
     if test_stats:
-        with open("./lora_test_evaluation_statistics.json", "w") as f:
+        with open("./qlora_test_evaluation_statistics.json", "w") as f:
             json.dump(vars(train_stats), f, indent=4)
 
 
@@ -737,7 +737,7 @@ def train_smolvla(
                         we pause executino and run inference on a batch once in a while
                     """
                     print("Computing Action Metrics")
-                    # action_mse, action_mae = compute_action_metrics(policy, batch)
+                    action_mse, action_mae = compute_action_metrics(policy, batch)
                     action_mse, action_mae = 0, 0
 
                     # append losses to list of losses
@@ -753,16 +753,15 @@ def train_smolvla(
 
                 # Store hte validation_loss for every 1000 steps
                 if opt_step % 1000 == 0:
-                    pass
-                    # val_average_loss = validate_smolvla(
-                    #     policy,
-                    #     val_episodes,
-                    #     validation_dataloader,
-                    #     validation_preprocess,
-                    #     device_str,
-                    #     num_workers,
-                    # )
-                    # training_stats.avg_val_losses.append(val_average_loss)
+                    val_average_loss = validate_smolvla(
+                        policy,
+                        val_episodes,
+                        validation_dataloader,
+                        validation_preprocess,
+                        device_str,
+                        num_workers,
+                    )
+                    training_stats.avg_val_losses.append(val_average_loss)
 
                 if opt_step % SAVE_EVERY_STEPS == 0:
                     save_qlora_checkpoint(
@@ -1021,7 +1020,6 @@ def evaluation_run(rank: int = 16):
 
     # Load metadata
     meta_dataset = LeRobotDataset(DATASET_ID)
-
     # Get all episode IDs
     all_episodes = np.arange(meta_dataset.meta.total_episodes)
 
@@ -1055,16 +1053,18 @@ def evaluation_run(rank: int = 16):
         num_workers=workers,
         device_str=device_str,
     )
-    test_statistics: Evaluation_Statistics = test_smolvla(
-        smolvla, episodes=test_episodes, num_workers=workers, device_str=device_str
-    )
+    # test_statistics: Evaluation_Statistics = test_smolvla(
+    #     smolvla, episodes=test_episodes, num_workers=workers, device_str=device_str
+    # )
 
+    test_statistics = None
     dump_stats(train_stats=training_statistics, test_stats=test_statistics)
 
 
 def main():
     # vary the rank
     evaluation_run(rank=LORA_R)
+    # train_smolvla_old()
 
 
 if __name__ == "__main__":

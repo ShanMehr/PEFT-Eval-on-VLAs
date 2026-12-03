@@ -12,6 +12,24 @@ from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 from torch import Tensor, nn
 from torch.utils.data import DataLoader
 
+import json
+import math
+import os
+import signal
+import sys
+import warnings
+from contextlib import nullcontext
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import torch
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+from lerobot.policies.factory import make_pre_post_processors
+from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+from peft import LoraConfig, get_peft_model
+from torch.utils.data import DataLoader
+
 DEVICE = torch.device(
     "cuda"
     if torch.cuda.is_available()
@@ -29,6 +47,23 @@ DEVICE = torch.device(
     if torch.backends.mps.is_available()
     else "cpu"
 )
+
+
+# Signal handling
+_STOP_REQUESTED = False
+
+
+def _handle_signal(signum, frame):
+    """
+    Handle SIGTERM & SIGWARN
+    UCD Hive HPC sends SIGTERM before SIGKILL when we are about to run out of time
+    """
+    global _STOP_REQUESTED
+    print(
+        f"\nReceived signal {signum}. Saving checkpoint after current step...",
+        flush=True,
+    )
+    _STOP_REQUESTED = True
 
 
 class PhaseLoRARouting:
@@ -813,7 +848,124 @@ def load_phase_lora_checkpoint(
     return cfg
 
 
-def main():
+def register_signal_handlers():
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
+        signal.signal(sig, _handle_signal)
+
+
+def optimize_cuda_configuration():
+    assert torch.cuda.is_available()  # wont fail but still...
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+
+    # Flash attention
+    print("Flash:", torch.backends.cuda.flash_sdp_enabled())
+    print("Memory efficient:", torch.backends.cuda.mem_efficient_sdp_enabled())
+    print("Math:", torch.backends.cuda.math_sdp_enabled())
+
+    # tensor cores for Lovelace+
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+
+    return "cuda"
+
+
+@dataclass
+class Evaluation_Statistics:
+    # Running Stats
+    avg_loss: float = 0
+    total_steps: int = MAX_STEPS
+    action_metric_count: int = 0
+
+    # time series stats
+    action_mse_losses: list[float] = field(default_factory=list)
+    action_mae_losses: list[float] = field(default_factory=list)
+    grad_norms: list[float] = field(default_factory=list)
+    learning_rates: list[float] = field(default_factory=list)
+    flow_matching_losses: list[float] = field(default_factory=list)
+    scaled_losses: list[float] = field(default_factory=list)
+    avg_val_losses: list[float] = field(default_factory=list)
+    router_losses: list[float] = field(default_factory=list)
+    z_losses: list[float] = field(default_factory=list)
+    spectral_loss: list[float] = field(default_factory=list)
+    balance_loss: list[float] = field(default_factory=list)
+
+    # performance statistics
+    peak_vram_gb: float = 0
+
+
+def build_delta_timestamps(policy_cfg, fps: float):
+    # Calculate delta timestamps for action chunking
+    # based on policy config and dataset fps
+
+    # Detetermine chunk size from policy config
+    chunk_size = getattr(policy_cfg, "chunk_size", None)
+    if chunk_size is None:
+        # if the action chunk is not initialized, use the default n_action_steps
+        # otherwise we choose the action chunk to be 50, as per the default in SmolVLA paper
+        default_action_chunk_size = 50
+        chunk_size = getattr(policy_cfg, "n_action_steps", default_action_chunk_size)
+
+    # convert frame rate to delta timestamps in seconds
+    # outputs an array of timestamps for each action step in the chunk
+    return {"action": [step_idx / fps for step_idx in range(chunk_size)]}
+
+
+def compute_action_metrics(policy, batch):
+    """
+    Compare ground-truth actions with predicted actions.
+
+    This function runs periodically during training to measure
+    how accurately the policy predicts robot actions.
+    """
+    try:
+        # Switch to infreence mode and clear queus
+        policy.eval()
+        policy.reset()
+
+        # we dont need gradients
+        with torch.inference_mode():
+            # get actions
+            predicted_actions = policy.predict_action_chunk(batch)
+            target_actions = batch["action"]
+
+            # Align dimensions
+            T = min(predicted_actions.shape[1], target_actions.shape[1])
+            A = min(predicted_actions.shape[2], target_actions.shape[2])
+
+            # keep shared timestamps and dimensions of actions
+            predicted_actions = predicted_actions[:, :T, :A].float()
+            target_actions = target_actions[:, :T, :A].float()
+
+            # MSE
+            squared_error = (predicted_actions - target_actions).square()
+
+            # MAE
+            absolute_error = (predicted_actions - target_actions).abs()
+
+            # Ignore padded timesteps, some seqs shorter than chunk
+            action_is_pad = batch.get("action_is_pad")
+
+            if action_is_pad is not None:
+                mask = (~action_is_pad[:, :T]).unsqueeze(-1)
+                mask = mask.expand_as(squared_error)
+
+                denominator = mask.sum().clamp_min(1)
+
+                mse = (squared_error * mask).sum() / denominator
+                mae = (absolute_error * mask).sum() / denominator
+            else:
+                mse = squared_error.mean()
+                mae = absolute_error.mean()
+
+        return mse.item(), mae.item()
+
+    finally:
+        # continue training
+        policy.train()
+
+
+def train_phaselora_old():
     # --- Training Setup ---
     REPO_ID = "lerobot/libero"
     CKPT_PATH = Path("smolvla_phase_lora.pt")
@@ -937,10 +1089,13 @@ def main():
     save_phase_lora_checkpoint(policy, phase_lora_cfg, CKPT_PATH)
     print(f"Saved PhaseLoRA checkpoint to {CKPT_PATH}")
 
-    # Example reload verification:
-    # eval_policy = SmolVLAPolicy.from_pretrained("lerobot/smolvla_base")
-    # load_phase_lora_checkpoint(eval_policy, CKPT_PATH, device=DEVICE)
-    # eval_policy.eval()
+
+def evaluation_run(rank: int = 16):
+    train_phaselora_old()
+
+
+def main():
+    evaluation_run()
 
 
 if __name__ == "__main__":

@@ -201,20 +201,35 @@ def save_qlora_checkpoint(
 
 
 def optimize_cuda_configuration():
-    assert torch.cuda.is_available()  # wont fail but still...
+
+    assert torch.cuda.is_available(), "CUDA is unavailable!"
+
+    # Identify GPU
+    device = torch.cuda.get_device_name(0)
+    capability = torch.cuda.get_device_capability(0)
+
+    print(f"GPU: {device}")
+    print(f"Compute Capability: {capability}")
+
+    # Enable TF32 for compatible FP32 operations
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
 
-    # Flash attention
-    print("Flash:", torch.backends.cuda.flash_sdp_enabled())
-    print("Memory efficient:", torch.backends.cuda.mem_efficient_sdp_enabled())
+    # Configure SDPA backends
+    torch.backends.cuda.enable_flash_sdp(True)
+    torch.backends.cuda.enable_mem_efficient_sdp(True)
+    torch.backends.cuda.enable_math_sdp(True)
+
+    # Report configuration
+    print("Flash Attention:", torch.backends.cuda.flash_sdp_enabled())
+    print("Memory Efficient:", torch.backends.cuda.mem_efficient_sdp_enabled())
     print("Math:", torch.backends.cuda.math_sdp_enabled())
 
-    # tensor cores for Lovelace+
-    torch.backends.cuda.matmul.allow_tf32 = True
-    torch.backends.cudnn.allow_tf32 = True
+    # Check BF16 support
+    bf16_supported = torch.cuda.is_bf16_supported()
+    print("BF16 Supported:", bf16_supported)
 
-    return "cuda"
+    return torch.device("cuda")
 
 
 @dataclass
@@ -237,13 +252,14 @@ class Evaluation_Statistics:
     peak_vram_gb: float = 0
 
 
-def compute_action_metrics(policy, batch):
+def compute_action_metrics(policy, batch, device):
     """
     Compare ground-truth actions with predicted actions.
 
     This function runs periodically during training to measure
     how accurately the policy predicts robot actions.
     """
+    print("Computing Action Metrics")
     try:
         # Switch to infreence mode and clear queus
         policy.eval()
@@ -252,7 +268,16 @@ def compute_action_metrics(policy, batch):
         # we dont need gradients
         with torch.inference_mode():
             # get actions
-            predicted_actions = policy.predict_action_chunk(batch)
+
+            amp_context = (
+                torch.amp.autocast("cuda", dtype=torch.bfloat16)
+                if device.type == "cuda"
+                else nullcontext()
+            )
+
+            with amp_context:
+                predicted_actions = policy.predict_action_chunk(batch)
+
             target_actions = batch["action"]
 
             # Align dimensions
@@ -340,7 +365,7 @@ def validate_smolvla(
 
 def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
     test_meta_dataset = LeRobotDataset(DATASET_ID, episodes=episodes)
-
+    DEVICE = torch.device(device=device_str)
     test_dataset = LeRobotDataset(
         DATASET_ID,
         episodes=episodes,
@@ -363,7 +388,7 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
         policy.config,
         MODEL_ID,
         dataset_stats=test_dataset.meta.stats,
-        preprocessor_overrides={"device_processor": {"device": device_str}},
+        preprocessor_overrides={"device_processor": {"device": DEVICE}},
     )
 
     test_stats = Evaluation_Statistics()
@@ -377,7 +402,6 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
     policy.eval()
 
     # Switch to infreence mode and clear queus
-    policy.eval()
     policy.reset()
 
     # we dont need gradients
@@ -391,7 +415,7 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
                     "cuda",
                     dtype=torch.bfloat16,
                 )
-                if device_str == "cuda"
+                if DEVICE.type == "cuda"
                 else nullcontext()
             )
 
@@ -409,8 +433,7 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
             test_stats.flow_matching_losses.append(loss_value)
 
             action_mse, action_mae = compute_action_metrics(
-                policy,
-                batch,
+                policy, batch, torch.device(device=device_str)
             )
 
             # Check if metrics are Python floats
@@ -738,7 +761,6 @@ def train_smolvla(
                     """
                     print("Computing Action Metrics")
                     action_mse, action_mae = compute_action_metrics(policy, batch)
-                    action_mse, action_mae = 0, 0
 
                     # append losses to list of losses
                     training_stats.action_mae_losses.append(action_mae)
@@ -1045,19 +1067,22 @@ def evaluation_run(rank: int = 16):
     print(f"Test: {len(test_episodes)}")
 
     smolvla: SmolVLAPolicy = construct_smolvla_policy_qlora(rank=rank)
+    DEVICE = torch.device(device=device_str)
+    smolvla.to(device=DEVICE)
 
-    training_statistics: Evaluation_Statistics = train_smolvla(
-        smolvla,
-        train_episodes=train_episodes,
-        val_episodes=validation_episodes,
-        num_workers=workers,
-        device_str=device_str,
-    )
-    # test_statistics: Evaluation_Statistics = test_smolvla(
-    #     smolvla, episodes=test_episodes, num_workers=workers, device_str=device_str
+    # training_statistics: Evaluation_Statistics = train_smolvla(
+    #     smolvla,
+    #     train_episodes=train_episodes,
+    #     val_episodes=validation_episodes,
+    #     num_workers=workers,
+    #     device_str=device_str,
     # )
+    test_statistics: Evaluation_Statistics = test_smolvla(
+        smolvla, episodes=test_episodes, num_workers=workers, device_str=device_str
+    )
 
-    test_statistics = None
+    # test_statistics = None
+    training_statistics = None
     dump_stats(train_stats=training_statistics, test_stats=test_statistics)
 
 

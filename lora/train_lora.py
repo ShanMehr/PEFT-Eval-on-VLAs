@@ -43,6 +43,7 @@ LORA_DROPOUT = 0.05
 # Signal handling
 _STOP_REQUESTED = False
 
+
 def _handle_signal(signum, frame):
     """
     Handle SIGTERM & SIGWARN
@@ -59,6 +60,7 @@ def _handle_signal(signum, frame):
 def register_signal_handlers():
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
         signal.signal(sig, _handle_signal)
+
 
 def build_delta_timestamps(policy_cfg, fps: float):
     # Calculate delta timestamps for action chunking
@@ -84,6 +86,9 @@ def compute_action_metrics(policy, batch):
     This function runs periodically during training to measure
     how accurately the policy predicts robot actions.
     """
+
+    mse_loss = None
+    mae_loss = None
     try:
         # Switch to infreence mode and clear queus
         policy.eval()
@@ -132,20 +137,35 @@ def compute_action_metrics(policy, batch):
 
 
 def optimize_cuda_configuration():
-    assert torch.cuda.is_available()  # wont fail but still...
+
+    assert torch.cuda.is_available(), "CUDA is unavailable!"
+
+    # Identify GPU
+    device = torch.cuda.get_device_name(0)
+    capability = torch.cuda.get_device_capability(0)
+
+    print(f"GPU: {device}")
+    print(f"Compute Capability: {capability}")
+
+    # Enable TF32 for compatible FP32 operations
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
 
-    # Flash attention
-    print("Flash:", torch.backends.cuda.flash_sdp_enabled())
-    print("Memory efficient:", torch.backends.cuda.mem_efficient_sdp_enabled())
+    # Configure SDPA backends
+    torch.backends.cuda.enable_flash_sdp(True)
+    torch.backends.cuda.enable_mem_efficient_sdp(True)
+    torch.backends.cuda.enable_math_sdp(True)
+
+    # Report configuration
+    print("Flash Attention:", torch.backends.cuda.flash_sdp_enabled())
+    print("Memory Efficient:", torch.backends.cuda.mem_efficient_sdp_enabled())
     print("Math:", torch.backends.cuda.math_sdp_enabled())
 
-    # tensor cores for Lovelace+
-    torch.backends.cuda.matmul.allow_tf32 = True
-    torch.backends.cudnn.allow_tf32 = True
+    # Check BF16 support
+    bf16_supported = torch.cuda.is_bf16_supported()
+    print("BF16 Supported:", bf16_supported)
 
-    return "cuda"
+    return torch.device("cuda")
 
 
 @dataclass
@@ -163,9 +183,14 @@ class Evaluation_Statistics:
     flow_matching_losses: list[float] = field(default_factory=list)
     scaled_losses: list[float] = field(default_factory=list)
     avg_val_losses: list[float] = field(default_factory=list)
+    router_losses: list[float] = field(default_factory=list)
+    z_losses: list[float] = field(default_factory=list)
+    spectral_loss: list[float] = field(default_factory=list)
+    balance_loss: list[float] = field(default_factory=list)
 
     # performance statistics
     peak_vram_gb: float = 0
+
 
 
 def construct_smolvla_policy_lora(rank: int) -> SmolVLAPolicy:
@@ -354,16 +379,7 @@ def train_smolvla(
                 # PROGRESS THE OPTIMIZER
                 opt_step += 1
 
-                # avg_training_loss = validate_smolvla(
-                #     policy,
-                #     val_episodes,
-                #     validation_dataloader,
-                #     val_preprocessor,
-                #     device_str,
-                #     DEVICE,
-                #     num_workers,
-                # )
-                # training_stats.avg_val_losses.append(avg_training_loss)
+                action_mse, action_mae = compute_action_metrics(policy, batch)
 
                 if opt_step % LOG_EVERY_STEPS == 0:
                     if DEVICE.type == "cuda":

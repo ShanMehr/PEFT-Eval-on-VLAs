@@ -30,6 +30,35 @@ from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 from peft import LoraConfig, get_peft_model
 from torch.utils.data import DataLoader
 
+
+warnings.filterwarnings("ignore")
+os.environ["PYTHONWARNINGS"] = "ignore"
+
+MODEL_ID = "HuggingFaceVLA/smolvla_libero"
+DATASET_ID = "lerobot/libero"
+OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
+BATCH_SIZE = 4  # set to a higher value like 15
+GRAD_ACCUM_STEPS = 4
+MAX_STEPS = 10  # to a higher value like 5000 or 10000
+LEARNING_RATE = 1e-4
+WARMUP_STEPS = 500
+SPLIT_SEED = 43  # set to random number
+SAVE_EVERY_STEPS = 1000  # 2500 takes too long about 20 minutes
+LOG_EVERY_STEPS = 50
+
+
+DRY_RUN = "--dry-run" in sys.argv
+NO_RESUME = "--no-resume" in sys.argv
+# EPISODES = [0, 1, 2, 3] if DRY_RUN else None
+
+LORA_R = 16
+LORA_ALPHA = 32
+LORA_DROPOUT = 0.05
+
+# Signal handling
+_STOP_REQUESTED = False
+
+
 DEVICE = torch.device(
     "cuda"
     if torch.cuda.is_available()
@@ -854,20 +883,35 @@ def register_signal_handlers():
 
 
 def optimize_cuda_configuration():
-    assert torch.cuda.is_available()  # wont fail but still...
+
+    assert torch.cuda.is_available(), "CUDA is unavailable!"
+
+    # Identify GPU
+    device = torch.cuda.get_device_name(0)
+    capability = torch.cuda.get_device_capability(0)
+
+    print(f"GPU: {device}")
+    print(f"Compute Capability: {capability}")
+
+    # Enable TF32 for compatible FP32 operations
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
 
-    # Flash attention
-    print("Flash:", torch.backends.cuda.flash_sdp_enabled())
-    print("Memory efficient:", torch.backends.cuda.mem_efficient_sdp_enabled())
+    # Configure SDPA backends
+    torch.backends.cuda.enable_flash_sdp(True)
+    torch.backends.cuda.enable_mem_efficient_sdp(True)
+    torch.backends.cuda.enable_math_sdp(True)
+
+    # Report configuration
+    print("Flash Attention:", torch.backends.cuda.flash_sdp_enabled())
+    print("Memory Efficient:", torch.backends.cuda.mem_efficient_sdp_enabled())
     print("Math:", torch.backends.cuda.math_sdp_enabled())
 
-    # tensor cores for Lovelace+
-    torch.backends.cuda.matmul.allow_tf32 = True
-    torch.backends.cudnn.allow_tf32 = True
+    # Check BF16 support
+    bf16_supported = torch.cuda.is_bf16_supported()
+    print("BF16 Supported:", bf16_supported)
 
-    return "cuda"
+    return torch.device("cuda")
 
 
 @dataclass
@@ -963,6 +1007,35 @@ def compute_action_metrics(policy, batch):
     finally:
         # continue training
         policy.train()
+
+
+def construct_smolvla_policy_lora(rank: int) -> SmolVLAPolicy:
+    print(f"Loading base policy: {MODEL_ID}", flush=True)
+    smolva_policy = SmolVLAPolicy.from_pretrained(MODEL_ID)
+
+    # initinlize model for lora
+    lora_config = LoraConfig(
+        r=rank,
+        lora_alpha=LORA_ALPHA,
+        target_modules=[
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj",
+        ],
+        lora_dropout=LORA_DROPOUT,
+        bias="none",
+    )
+
+    smolva_policy.model.vlm_with_expert = get_peft_model(
+        smolva_policy.model.vlm_with_expert, lora_config
+    )
+    smolva_policy.model.vlm_with_expert.print_trainable_parameters()
+
+    return smolva_policy
 
 
 def train_phaselora_old():
@@ -1091,7 +1164,7 @@ def train_phaselora_old():
 
 
 def evaluation_run(rank: int = 16):
-    train_phaselora_old()
+    # train_phaselora_old()
 
 
 def main():

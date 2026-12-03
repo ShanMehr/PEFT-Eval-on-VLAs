@@ -195,7 +195,45 @@ def construct_smolvla_policy_lora(rank: int) -> SmolVLAPolicy:
     smolva_policy.model.vlm_with_expert.print_trainable_parameters()
 
     return smolva_policy
+import shutil  # add to top imports
 
+
+def save_lora_checkpoint(
+    policy: SmolVLAPolicy,
+    preprocess,
+    postprocess,
+    save_dir: Path,
+    optimizer: torch.optim.Optimizer | None = None,
+    scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
+    opt_step: int = 0,
+):
+    tmp_dir = save_dir.parent / f".{save_dir.name}.tmp"
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    policy.model.vlm_with_expert.save_pretrained(tmp_dir / "lora_adapter")
+    policy.config.save_pretrained(tmp_dir)
+    preprocess.save_pretrained(tmp_dir)
+    postprocess.save_pretrained(tmp_dir)
+
+    if optimizer is not None and scheduler is not None:
+        training_state = {
+            "opt_step": opt_step,
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict(),
+            "cpu_rng_state": torch.get_rng_state(),
+            "cuda_rng_state": torch.cuda.get_rng_state()
+            if torch.cuda.is_available()
+            else None,
+        }
+        torch.save(training_state, tmp_dir / "training_state.pt")
+
+    if save_dir.exists():
+        shutil.rmtree(save_dir)
+    tmp_dir.rename(save_dir)
+
+    print(f"Saved LoRA checkpoint to {save_dir} (step {opt_step})", flush=True)
 
 def train_smolvla(
     policy: SmolVLAPolicy,

@@ -219,6 +219,8 @@ def construct_smolvla_policy_lora(rank: int) -> SmolVLAPolicy:
     smolva_policy.model.vlm_with_expert.print_trainable_parameters()
 
     return smolva_policy
+
+
 import shutil  # add to top imports
 
 
@@ -258,6 +260,7 @@ def save_lora_checkpoint(
     tmp_dir.rename(save_dir)
 
     print(f"Saved LoRA checkpoint to {save_dir} (step {opt_step})", flush=True)
+
 
 def train_smolvla(
     policy: SmolVLAPolicy,
@@ -415,7 +418,7 @@ def train_smolvla(
 
                 # PROGRESS THE OPTIMIZER
                 opt_step += 1
-                
+
                 if opt_step % SAVE_EVERY_STEPS == 0:
                     save_lora_checkpoint(
                         policy,

@@ -26,7 +26,7 @@ OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 # Paramters for Training
 BATCH_SIZE = 10  # set to a higher value like 15
 GRAD_ACCUM_STEPS = 4
-MAX_STEPS = 200  # to a higher value like 5000 or 10000
+MAX_STEPS = 6000  # to a higher value like 5000 or 10000
 WARMUP_STEPS = 500  # NUMBER OF warmup steps for learning rate
 SPLIT_SEED = 43  # set to random number
 SAVE_EVERY_STEPS = 500  # 2500 takes too long about 20 minutes
@@ -875,7 +875,7 @@ def evaluation_run(rank: int = 16):
         num_workers=workers,
         device_str=device_str,
     )
-    training_statistics = None
+    test_statistics = None
     if not _STOP_REQUESTED:
         test_statistics: Evaluation_Statistics = test_smolvla(
             policy=smolvla,

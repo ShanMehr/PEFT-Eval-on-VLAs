@@ -126,3 +126,58 @@ Step 4050/6000 | Flow-Matching Loss: 0.3685 | Running Loss: 73.7024 | LR: 2.80e-
 Step 4100/6000 | Flow-Matching Loss: 0.3653 | Running Loss: 73.0580 | LR: 2.67e-05 | Gradient Norm: 0.27 GB Peak VRAM: 10.57 GB
 Step 4150/6000 | Flow-Matching Loss: 0.3677 | Running Loss: 73.5303 | LR: 2.54e-05 | Gradient Norm: 0.28 GB Peak VRAM: 10.57 GB
 Step 4200/6000 | Flow-Matching Loss: 0.3634 | Running Loss: 72.6807 | LR: 2.42e-05 | Gradient Norm: 0.33 GB Peak VRAM: 10.57 GB
+
+############### Job 26408472 summary from  ###############
+Name                : train_lora
+User                : imeher
+Account             : publicgrp
+Partition           : low
+Nodes               : hive-dc-7-7-58
+Cores               : 8
+GPUs                : 1
+State               : FAILED
+ExitCode            : 120:0
+Submit              : 2026-12-03T01:16:00
+Start               : 2026-12-03T01:23:19
+End                 : 2026-12-03T03:30:47
+Reserved walltime   : 08:00:00
+Used walltime       : 02:07:28
+Used CPU time       : 02:29:45
+% User (Computation): 93.81%
+% System (I/O)      :  6.19%
+Mem reserved        : 32G
+Max Mem used        : 12.97G (hive-dc-7-7-58)
+Max Disk Write      : 6.47G (hive-dc-7-7-58)
+Max Disk Read       : 436.90G (hive-dc-7-7-58)
+
+############### Job 26408472 info ###############
+JobId=26408472 JobName=train_lora
+   UserId=imeher(1590602) GroupId=imeher(1590602) MCS_label=N/A
+   Priority=2974 Nice=0 Account=publicgrp QOS=publicgrp-low-qos
+   JobState=COMPLETING Reason=NonZeroExitCode Dependency=(null)
+   Requeue=1 Restarts=0 BatchFlag=1 Reboot=0 ExitCode=120:0
+   RunTime=02:07:28 TimeLimit=08:00:00 TimeMin=N/A
+   SubmitTime=2026-12-03T01:16:00 EligibleTime=2026-12-03T01:16:00
+   AccrueTime=2026-12-03T01:16:00
+   StartTime=2026-12-03T01:23:19 EndTime=2026-12-03T03:30:47 Deadline=N/A
+   PreemptEligibleTime=2026-12-03T01:23:19 PreemptTime=None
+   SuspendTime=None SecsPreSuspend=0 LastSchedEval=2026-12-03T01:23:19 Scheduler=Main
+   Partition=low AllocNode:Sid=login1:560945
+   ReqNodeList=(null) ExcNodeList=(null)
+   NodeList=hive-dc-7-7-58
+   BatchHost=hive-dc-7-7-58
+   NumNodes=1 NumCPUs=8 NumTasks=1 CPUs/Task=8 ReqB:S:C:T=0:0:*:*
+   ReqTRES=cpu=8,mem=32G,node=1,billing=26,gres/gpu=1
+   AllocTRES=cpu=8,mem=32G,node=1,billing=26,gres/gpu=1
+   Socks/Node=* NtasksPerN:B:S:C=0:0:*:* CoreSpec=*
+   MinCPUsNode=8 MinMemoryNode=32G MinTmpDiskNode=0
+   Features=(null) DelayBoot=00:00:00
+   OverSubscribe=OK Exclusive=NO Contiguous=0 Licenses=(null) LicensesAlloc=(null) Network=(null)
+   Command=/home/imeher/deep-learning-projects/PEFT-Eval-on-VLAs/slum_jobs/train_lora.slurm
+   SubmitLine=sbatch train_lora.slurm
+   WorkDir=/home/imeher/deep-learning-projects/PEFT-Eval-on-VLAs/slum_jobs
+   StdErr=/home/imeher/deep-learning-projects/PEFT-Eval-on-VLAs/slum_jobs/logs/train_lora_26408472.err
+   StdIn=/dev/null
+   StdOut=/home/imeher/deep-learning-projects/PEFT-Eval-on-VLAs/slum_jobs/logs/train_lora_26408472.out
+   TresPerNode=gres/gpu:1
+   TresPerTask=cpu=8

@@ -1,0 +1,22 @@
+Job ID: 26409927 | Node: hive-as-11-2-58 | GPU: 0
+NVIDIA L40S, 46068 MiB
+GPU: NVIDIA L40S
+Compute Capability: (8, 9)
+Flash Attention: True
+Memory Efficient: True
+Math: True
+BF16 Supported: True
+Statistics of Dataset Evaluation: 1693
+Training Total episodes: 1693
+Train: 1354
+Validation: 169
+Test: 170
+Loading base policy: HuggingFaceVLA/smolvla_libero
+Loading  HuggingFaceTB/SmolVLM2-500M-Instruct weights ...
+Quantizing backbone Linear layers to 4-bit NF4...
+Found checkpoint to recover: outputs/smolvla_qlora_libero_train/step_28
+trainable params: 14,483,456 || all params: 618,662,560 || trainable%: 2.3411
+Restored full state at step 28.
+Starting QLoRA training from step 28 to 6000...
+Step 50/6000 | Flow-Matching Loss: 0.1928 | Running Loss: 38.5568 | LR: 1.00e-05 | Gradient Norm: 1.07 GB Peak VRAM: 9.00 GB
+Step 100/6000 | Flow-Matching Loss: 0.4156 | Running Loss: 83.1193 | LR: 2.00e-05 | Gradient Norm: 1.10 GB Peak VRAM: 9.00 GB

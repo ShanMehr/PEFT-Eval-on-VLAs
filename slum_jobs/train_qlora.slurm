@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=train_lora
+#SBATCH --job-name=train_qlora
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
 #SBATCH --account=publicgrp          # Replace with your PI/class group (e.g., <pi_id>grp) if you have one

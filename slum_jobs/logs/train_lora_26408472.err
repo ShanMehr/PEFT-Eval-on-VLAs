@@ -9,3 +9,21 @@ WARNING:huggingface_hub.utils._http:Warning: You are sending unauthenticated req
 Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 1968.46it/s]
 Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 1664.57it/s]
 Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 2287.59it/s]
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/imeher/deep-learning-projects/PEFT-Eval-on-VLAs/lora/train_lora.py", line 759, in <module>
+    f"MAE: {action_mae:.6f}",
+
+  File "/home/imeher/deep-learning-projects/PEFT-Eval-on-VLAs/lora/train_lora.py", line 755, in main
+    print(
+^^^^^^^^^^^
+  File "/home/imeher/deep-learning-projects/PEFT-Eval-on-VLAs/lora/train_lora.py", line 720, in evaluation_run
+    if device_str == "cuda"
+                           
+  File "/home/imeher/deep-learning-projects/PEFT-Eval-on-VLAs/lora/train_lora.py", line 474, in train_smolvla
+    # backprpopagate
+            ^^^^^^^^
+OSError: [Errno 116] Stale file handle
+Exception ignored in: <_io.TextIOWrapper name='<stdout>' mode='w' encoding='utf-8'>
+OSError: [Errno 116] Stale file handle

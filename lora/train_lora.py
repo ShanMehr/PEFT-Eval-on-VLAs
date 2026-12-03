@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import torch
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.policies.factory import make_pre_post_processors
@@ -30,7 +31,7 @@ LOG_EVERY_STEPS = 50
 
 DRY_RUN = "--dry-run" in sys.argv
 NO_RESUME = "--no-resume" in sys.argv
-EPISODES = [0, 1, 2, 3] if DRY_RUN else None
+# EPISODES = [0, 1, 2, 3] if DRY_RUN else None
 
 LORA_R = 16
 LORA_ALPHA = 32
@@ -111,8 +112,9 @@ def compute_action_metrics(policy, batch):
         # continue training
         policy.train()
 
+
 def optimize_cuda_configuration():
-    assert torch.cuda.is_available() # wont fail but still...
+    assert torch.cuda.is_available()  # wont fail but still...
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
 
@@ -120,8 +122,6 @@ def optimize_cuda_configuration():
     print("Flash:", torch.backends.cuda.flash_sdp_enabled())
     print("Memory efficient:", torch.backends.cuda.mem_efficient_sdp_enabled())
     print("Math:", torch.backends.cuda.math_sdp_enabled())
-
-
 
     torch.nn.functional.scaled_dot_product_attention
 
@@ -137,7 +137,7 @@ class TrainingStatistics:
     # Running Stats
     avg_loss: float = 0
     total_steps: int = MAX_STEPS
-    action_metric_count: int=0
+    action_metric_count: int = 0
 
     # time series stats
     action_mse_losses: list[float] = field(default_factory=list)
@@ -151,7 +151,7 @@ class TrainingStatistics:
     peak_vram_gb: float = 0
 
 
-def train():
+def train(episodes: list):
     training_stats = TrainingStatistics()
     # Config and Device setup
     os.cpu_count()
@@ -164,14 +164,14 @@ def train():
     cpu_count = os.cpu_count() or 1
     workers = cpu_count // 2
 
-    device_str=( optimize_cuda_configuration()
-            if torch.cuda.is_available()
-            else "mps"
-            if torch.backends.mps.is_available()
-            else "cpu")
-    DEVICE = torch.device(
-       device=device_str
+    device_str = (
+        optimize_cuda_configuration()
+        if torch.cuda.is_available()
+        else "mps"
+        if torch.backends.mps.is_available()
+        else "cpu"
     )
+    DEVICE = torch.device(device=device_str)
 
     # Load pretrained base policy
     print(f"Loading base policy: {MODEL_ID}", flush=True)
@@ -181,10 +181,10 @@ def train():
     policy.config.n_action_steps = 10
 
     # Load LIBERO dataset
-    meta_dataset = LeRobotDataset(DATASET_ID, episodes=EPISODES)
+    meta_dataset = LeRobotDataset(DATASET_ID, episodes=episodes)
     delta_timestamps = build_delta_timestamps(policy.config, meta_dataset.fps)
     dataset = LeRobotDataset(
-        DATASET_ID, episodes=EPISODES, delta_timestamps=delta_timestamps
+        DATASET_ID, episodes=episodes, delta_timestamps=delta_timestamps
     )
 
     # Build preprocessor/postprocessor
@@ -238,7 +238,7 @@ def train():
         batch_size=BATCH_SIZE,
         shuffle=True,
         num_workers=workers,
-        pin_memory=True if device_str is "cuda" else False,
+        pin_memory=True if device_str == "cuda" else False,
         drop_last=True,
     )
 
@@ -359,7 +359,8 @@ def train():
                     training_stats.action_steps = action_steps
 
                     print(
-                        f"Action MSE: {action_mse:.6f} | Action MAE: {action_mae:.6f}"
+                        f"Action MSE: {action_mse:.6f} | Action MAE: {action_mae:.6f}",
+                        flush=True
                     )
 
             if opt_step >= MAX_STEPS:
@@ -368,8 +369,38 @@ def train():
     training_stats.total_steps = opt_step
     return training_stats
 
+
 def main():
-    train()
+    SPLIT_SEED = 43 # set to random number
+
+    # Load metadata
+    meta_dataset = LeRobotDataset(DATASET_ID)
+
+    # Get all episode IDs
+    all_episodes = np.arange(meta_dataset.meta.total_episodes)
+
+    # Reproducible shuffle by SEED
+    rng = np.random.default_rng(SPLIT_SEED)
+    shuffled_episodes = rng.permutation(all_episodes)
+
+    # 80 train / 10 val / 10 test split
+    # no k fold cross validation as training takes a while, we also train in rl
+    n = len(shuffled_episodes)
+
+    train_end = int(0.80 * n)
+    val_end = int(0.90 * n)
+
+    train_episodes = shuffled_episodes[:train_end].tolist()
+    validation_episodes = shuffled_episodes[train_end:val_end].tolist()
+    test_episodes = shuffled_episodes[val_end:].tolist()
+
+    print(f"Statistics of Dataset Evaluation: {n}")
+    print(f"Training Total episodes: {n}")
+    print(f"Train: {len(train_episodes)}")
+    print(f"Validation: {len(validation_episodes)}")
+    print(f"Test: {len(test_episodes)}")
+
+    train(episodes=train_episodes)
 
 
 if __name__ == "__main__":

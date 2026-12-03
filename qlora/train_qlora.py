@@ -475,12 +475,12 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     Write append
     """
     if train_stats:
-        training_file = "./outputs/training/qlora_train_evaluation_statistics.json"
+        training_file = "./outputs/training/qlora_train_evaluation_statistics.jsonl"
         with open(training_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")
     if test_stats:
-        test_file = "./outputs/training/qlora_test_evaluation_statistics.json"
+        test_file = "./outputs/training/qlora_test_evaluation_statistics.jsonl"
         with open(test_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")

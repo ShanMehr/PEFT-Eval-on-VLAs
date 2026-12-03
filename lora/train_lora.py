@@ -259,7 +259,9 @@ def save_lora_checkpoint(
     if optimizer is not None and scheduler is not None:
         training_state = {
             "opt_step": opt_step,
-            "training_stats": vars(training_stats) if training_stats is not None else None,
+            "training_stats": vars(training_stats)
+            if training_stats is not None
+            else None,
             "running_loss": running_loss,
             "running_loss_count": running_loss_count,
             "optimizer": optimizer.state_dict(),
@@ -289,15 +291,22 @@ def find_latest_checkpoint(output_dir: Path) -> Path | None:
         if path.name == "checkpoint_final":
             if not (path / "training_state.pt").is_file():
                 continue
-            state = torch.load(path / "training_state.pt", map_location="cpu", weights_only=True)
+            state = torch.load(
+                path / "training_state.pt", map_location="cpu", weights_only=True
+            )
             step = int(state["opt_step"])
         elif path.name.startswith("step_") and path.name[5:].isdigit():
             step = int(path.name[5:])
         else:
             continue
         adapter = path / "lora_adapter"
-        if (path / "training_state.pt").is_file() and (adapter / "adapter_config.json").is_file() and (
-            (adapter / "adapter_model.safetensors").is_file() or (adapter / "adapter_model.bin").is_file()
+        if (
+            (path / "training_state.pt").is_file()
+            and (adapter / "adapter_config.json").is_file()
+            and (
+                (adapter / "adapter_model.safetensors").is_file()
+                or (adapter / "adapter_model.bin").is_file()
+            )
         ):
             candidates.append((step, path.name == "checkpoint_final", path))
 
@@ -307,13 +316,17 @@ def find_latest_checkpoint(output_dir: Path) -> Path | None:
 def load_lora_checkpoint(policy, optimizer, scheduler, resume_dir: Path):
     # Load into existing adapter parameters; do not replace the module,
     # since the optimizer already holds references to those parameters.
-    state = torch.load(resume_dir / "training_state.pt", map_location="cpu", weights_only=True)
+    state = torch.load(
+        resume_dir / "training_state.pt", map_location="cpu", weights_only=True
+    )
     adapter = policy.model.vlm_with_expert
     weights = load_peft_weights(str(resume_dir / "lora_adapter"), device="cpu")
     result = set_peft_model_state_dict(adapter, weights, adapter_name="default")
     missing_lora = [key for key in result.missing_keys if "lora_" in key]
     if missing_lora or result.unexpected_keys:
-        raise RuntimeError(f"Incompatible LoRA checkpoint: missing={missing_lora}, unexpected={result.unexpected_keys}")
+        raise RuntimeError(
+            f"Incompatible LoRA checkpoint: missing={missing_lora}, unexpected={result.unexpected_keys}"
+        )
 
     optimizer.load_state_dict(state["optimizer"])
     scheduler.load_state_dict(state["scheduler"])
@@ -427,7 +440,10 @@ def train_smolvla(
             training_stats = Evaluation_Statistics(**state["training_stats"])
             action_steps = training_stats.action_metric_count
         else:
-            print("Checkpoint has no saved metric history; metrics restart here.", flush=True)
+            print(
+                "Checkpoint has no saved metric history; metrics restart here.",
+                flush=True,
+            )
         running_loss = state.get("running_loss", 0.0)
         running_loss_count = state.get("running_loss_count", 0)
         del state
@@ -583,7 +599,6 @@ def train_smolvla(
                         running_loss=running_loss,
                         running_loss_count=running_loss_count,
                     )
-
 
             if opt_step >= MAX_STEPS:
                 break
@@ -798,7 +813,7 @@ def evaluation_run(rank: int = 16):
         num_workers=workers,
         device_str=device_str,
     )
-    test_statistics  = None
+    test_statistics = None
     if not _STOP_REQUESTED:
         test_statistics: Evaluation_Statistics = test_smolvla(
             policy=smolvla,

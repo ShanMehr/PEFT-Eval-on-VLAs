@@ -24,7 +24,7 @@ OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 
 
 # Paramters for Training
-BATCH_SIZE = 10  # set to a higher value like 15
+BATCH_SIZE = 8  # set to a higher value like 15
 GRAD_ACCUM_STEPS = 4
 MAX_STEPS = 6000  # to a higher value like 5000 or 10000
 WARMUP_STEPS = 500  # NUMBER OF warmup steps for learning rate

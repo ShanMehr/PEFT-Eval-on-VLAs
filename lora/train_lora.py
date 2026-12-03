@@ -1,4 +1,5 @@
 import math
+import json
 import os
 import sys
 import warnings
@@ -179,7 +180,13 @@ def construct_smolvla_policy_lora(rank: int) -> SmolVLAPolicy:
     return smolva_policy
 
 
-def train_smolvla(policy: SmolVLAPolicy, train_episodes: list, val_episodes: list,num_workers:int,device_str:str)->Evaluation_Statistics:
+def train_smolvla(
+    policy: SmolVLAPolicy,
+    train_episodes: list,
+    val_episodes: list,
+    num_workers: int,
+    device_str: str,
+) -> Evaluation_Statistics:
     training_stats = Evaluation_Statistics()
     # Config and Device setup
     # current iteration of training loop optimizer
@@ -224,7 +231,7 @@ def train_smolvla(policy: SmolVLAPolicy, train_episodes: list, val_episodes: lis
         train_dataset,
         batch_size=BATCH_SIZE,
         shuffle=True,
-        num_workers=workers,
+        num_workers=num_workers,
         pin_memory=device_str == "cuda",
         drop_last=True,
     )
@@ -253,7 +260,7 @@ def train_smolvla(policy: SmolVLAPolicy, train_episodes: list, val_episodes: lis
         validation_dataset,
         batch_size=BATCH_SIZE,
         shuffle=True,
-        num_workers=workers,
+        num_workers=num_workers,
         pin_memory=device_str == "cuda",
         drop_last=True,
     )
@@ -327,14 +334,13 @@ def train_smolvla(policy: SmolVLAPolicy, train_episodes: list, val_episodes: lis
                 # PROGRESS THE OPTIMIZER
                 opt_step += 1
 
-
                 val_average_loss = validate_smolvla(
-                                    policy,
-                                    validation_dataloader,
-                                    val_preprocessor,
-                                    device_str,
-                                    num_workers,
-                                )
+                    policy,
+                    validation_dataloader,
+                    val_preprocessor,
+                    device_str,
+                    num_workers,
+                )
 
                 if opt_step % LOG_EVERY_STEPS == 0:
                     if DEVICE.type == "cuda":
@@ -386,7 +392,6 @@ def train_smolvla(policy: SmolVLAPolicy, train_episodes: list, val_episodes: lis
                         flush=True,
                     )
 
-
                 # Store hte validation_loss for every 1000 steps
                 if opt_step % 1000 == 0:
                     val_average_loss = validate_smolvla(
@@ -407,7 +412,7 @@ def train_smolvla(policy: SmolVLAPolicy, train_episodes: list, val_episodes: lis
 
 def validate_smolvla(
     policy,
-    episodes: list,
+    episodes,
     validation_dataloader,
     validation_dataset_preprocessor,
     device_str: str,
@@ -450,12 +455,13 @@ def validate_smolvla(
 
     return avg_validation_loss
 
-def test_smolvla(policy, test_episodes,num_workers,device_str):
-    test_meta_dataset = LeRobotDataset(DATASET_ID, episodes=test_episodes)
+
+def test_smolvla(policy:SmolVLAPolicy, episodes, num_workers, device_str):
+    test_meta_dataset = LeRobotDataset(DATASET_ID, episodes=episodes)
 
     test_dataset = LeRobotDataset(
         DATASET_ID,
-        episodes=test_episodes,
+        episodes=episodes,
         delta_timestamps=build_delta_timestamps(
             policy.config,
             test_meta_dataset.fps,
@@ -486,7 +492,6 @@ def test_smolvla(policy, test_episodes,num_workers,device_str):
     total_mse = 0.0
     total_mae = 0.0
 
-    was_training = policy.training
     policy.eval()
 
     # Switch to infreence mode and clear queus
@@ -498,22 +503,19 @@ def test_smolvla(policy, test_episodes,num_workers,device_str):
         for batch_index, raw_batch in enumerate(test_dataloader):
             batch = test_preprocessor(raw_batch)
 
-
-            # Mixed precision for CUDA
+            # Mixed precision for CUDA, null context for macos
             amp_context = (
                 torch.amp.autocast(
                     "cuda",
                     dtype=torch.bfloat16,
                 )
-                if device_str=="cuda"
+                if device_str == "cuda"
                 else nullcontext()
             )
 
             with amp_context:
-
                 # Forward pass
                 loss, _ = policy.forward(batch)
-
 
             loss_value = loss.detach().float().item()
 
@@ -524,11 +526,11 @@ def test_smolvla(policy, test_episodes,num_workers,device_str):
 
             test_stats.flow_matching_losses.append(loss_value)
 
-
             action_mse, action_mae = compute_action_metrics(
                 policy,
                 batch,
             )
+
 
             # Check if metrics are Python floats
             if isinstance(action_mse, torch.Tensor):
@@ -551,8 +553,11 @@ def test_smolvla(policy, test_episodes,num_workers,device_str):
                 flush=True,
             )
 
-    return test_stats
 
+            if batch_index==10:
+                break
+
+    return test_stats
 
 
 def evaluation_run(rank: int = 16):
@@ -597,19 +602,27 @@ def evaluation_run(rank: int = 16):
 
     smolvla: SmolVLAPolicy = construct_smolvla_policy_lora(rank=rank)
 
-    training_statistics: Evaluation_Statistics = train_smolvla(
-        smolvla, train_episodes=train_episodes, val_episodes=validation_episodes
-    )
-    validation_statistics: Evaluation_Statistics = validate_smolvla(
-        episodes=validation_episodes
-    )
     test_statistics: Evaluation_Statistics = test_smolvla(
-        smolvla, episodes=test_episodes,num_workers=workers,device_str=device_str
-
+        smolvla, episodes=test_episodes, num_workers=workers, device_str=device_str
+    )
+    training_statistics: Evaluation_Statistics = train_smolvla(
+        smolvla, train_episodes=train_episodes, val_episodes=validation_episodes, num_workers=workers, device_str=device_str
     )
 
-    print(training_statistics, validation_statistics, test_statistics)
+    print(training_statistics, test_statistics)
 
+def dump_stats(train_stats:Evaluation_Statistics,test_stats:Evaluation_Statistics):
+    """"
+        Dump the Training and Testing Statistic Classes to a JSON file for analytics
+        train_stats: Contains the Training and Validation Statistics (Validation Loss)
+        test_stats: Contains the Testing Stats
+    """
+    if train_stats:
+        with open("./lora_train_evaluation_statistics.json", "w") as f:
+            json.dump(vars(train_stats), f, indent=4)
+    if test_stats
+        with open("./lora_test_evaluation_statistics.json", "w") as f:
+            json.dump(vars(train_stats), f, indent=4)
 
 def main():
     # vary the rank

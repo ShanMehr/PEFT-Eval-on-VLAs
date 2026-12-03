@@ -20,11 +20,10 @@ from torch.utils.data import DataLoader
 
 MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
-OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 
 
 # Paramters for Training
-BATCH_SIZE = 8  # set to a higher value like 15
+BATCH_SIZE = 10  # set to a higher value like 15
 GRAD_ACCUM_STEPS = 4
 MAX_STEPS = 6000  # to a higher value like 5000 or 10000
 WARMUP_STEPS = 500  # NUMBER OF warmup steps for learning rate
@@ -35,7 +34,7 @@ VALIDATION_LOSS_INTERVAL = 2000  # how often to run validation
 ACTION_METRIC_LOSS_INTERVAL = (
     250  # how often to log action chunk loss against ground truth
 )
-MAX_NUM_WORKERS = 2
+MAX_NUM_WORKERS = 0
 ACTION_CHUNK_SIZE = 50
 
 LORA_R = 16
@@ -58,6 +57,8 @@ TRAINABLE_HEAD_PREFIXES = (
     "model.action_time_mlp_in",
     "model.action_time_mlp_out",
 )
+
+OUTPUT_DIR = Path(f"./outputs/smolvla_qlora_{LORA_R}_libero_train")
 
 _STOP_REQUESTED = False
 
@@ -471,15 +472,15 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     Dump the Training and Testing Statistic Classes to a JSON file for analytics
     Write append
     """
-    out_dir = Path("./outputs/training")
+    out_dir = Path(f"./outputs/training_{LORA_R}")
     out_dir.mkdir(parents=True, exist_ok=True)
     if train_stats is not None:
-        training_file = "./outputs/training/qlora_train_evaluation_statistics.jsonl"
+        training_file = f"./outputs/training_{LORA_R}/qlora_train_{LORA_R}_evaluation_statistics.jsonl"
         with open(training_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")
     if test_stats is not None:
-        test_file = "./outputs/training/qlora_test_evaluation_statistics.jsonl"
+        test_file = f"./outputs/training_{LORA_R}/qlora_test_{LORA_R}_evaluation_statistics.jsonl"
         with open(test_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")
@@ -830,8 +831,7 @@ def train_smolvla(
 
 
 def evaluation_run(rank: int = 16):
-
-    Path("outputs/training").mkdir(parents=True, exist_ok=True)
+    Path(f"outputs/training_{LORA_R}").mkdir(parents=True, exist_ok=True)
     cpu_count = os.cpu_count() or 1
     workers = min(cpu_count // 2, MAX_NUM_WORKERS)
     device_str = (

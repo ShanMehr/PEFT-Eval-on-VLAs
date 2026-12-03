@@ -23,7 +23,6 @@ os.environ["PYTHONWARNINGS"] = "ignore"
 
 MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
-OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 
 
 # Paramters for Training
@@ -38,13 +37,16 @@ VALIDATION_LOSS_INTERVAL = 2000  # how often to run validation
 ACTION_METRIC_LOSS_INTERVAL = (
     250  # how often to log action chunk loss against ground truth
 )
-MAX_NUM_WORKERS = 2
+MAX_NUM_WORKERS = 0
 ACTION_CHUNK_SIZE = 50
 
 LORA_R = 16
 LORA_ALPHA = 32
 LORA_DROPOUT = 0.05
 LEARNING_RATE = 1e-4
+
+OUTPUT_DIR = Path(f"./outputs/smolvla_lora_{LORA_R}_libero_train")
+
 
 # Signal handling
 _STOP_REQUESTED = False
@@ -767,7 +769,7 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
 
 
 def evaluation_run(rank: int = 16):
-    Path("outputs/training").mkdir(parents=True, exist_ok=True)
+    Path(f"outputs/training_{LORA_R}").mkdir(parents=True, exist_ok=True)
     cpu_count = os.cpu_count() or 1
     workers = min(cpu_count // 2, MAX_NUM_WORKERS)
     print("Workers ALlocated: ", workers)
@@ -833,15 +835,15 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     Dump the Training and Testing Statistic Classes to a JSON file for analytics
     Write append
     """
-    out_dir = Path("./outputs/training")
+    out_dir = Path(f"./outputs/training_{LORA_R}")
     out_dir.mkdir(parents=True, exist_ok=True)
     if train_stats is not None:
-        training_file = "./outputs/training/lora_train_evaluation_statistics.jsonl"
+        training_file = f"./outputs/training_{LORA_R}/lora_train_{LORA_R}_evaluation_statistics.jsonl"
         with open(training_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")
     if test_stats is not None:
-        test_file = "./outputs/training/lora_test_evaluation_statistics.jsonl"
+        test_file = f"./outputs/training_{LORA_R}/lora_test_{LORA_R}_evaluation_statistics.jsonl"
         with open(test_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")

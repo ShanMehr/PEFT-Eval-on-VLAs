@@ -24,9 +24,10 @@ DEVICE = torch.device(
     else "cpu"
 )
 
+LORA_R = 16
 MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
-OUTPUT_DIR = Path("outputs/smolvla_phase_lora_libero")
+OUTPUT_DIR = Path(f"outputs/smolvla_phase_{LORA_R}_lora_libero")
 CKPT_PATH = OUTPUT_DIR / "checkpoint_final.pt"
 BEST_CKPT_PATH = OUTPUT_DIR / "checkpoint_best.pt"
 BATCH_SIZE = 2
@@ -125,7 +126,7 @@ Directory: PhaseLoRA/src/openpi/models_pytorch/gemma_pytorch.py
 
 @dataclass
 class PhaseLoRAConfig:
-    rank: int = 16
+    rank: int = LORA_R
     alpha: float = 16.0
     # TODO: consider only targetting attention
     attn_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
@@ -1132,14 +1133,12 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     Write append
     """
     if train_stats is not None:
-        training_file = (
-            "./outputs/training/phase_lora_train_evaluation_statistics.jsonl"
-        )
+        training_file = f"./outputs/training_{LORA_R}/phase_lora_train_{LORA_R}_evaluation_statistics.jsonl"
         with open(training_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")
     if test_stats is not None:
-        test_file = "./outputs/training/phase_lora_test_evaluation_statistics.jsonl"
+        test_file = f"./outputs/training_{LORA_R}/phase_lora_test_{LORA_R}_evaluation_statistics.jsonl"
         with open(test_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")
@@ -1421,7 +1420,7 @@ def evaluation_run(rank: int = 16):
 
     cpu_count = os.cpu_count() or 1
     workers = min(NUM_WORKERS, cpu_count)
-    Path("outputs/training").mkdir(parents=True, exist_ok=True)
+    Path(f"outputs/training_{LORA_R}").mkdir(parents=True, exist_ok=True)
     device_str = (
         optimize_cuda_configuration()
         if torch.cuda.is_available()
@@ -1471,7 +1470,7 @@ def evaluation_run(rank: int = 16):
     action_dim = meta.features["action"]["shape"][0]
 
     phase_lora_cfg = PhaseLoRAConfig(
-        rank=rank,
+        rank=LORA_R,
         alpha=16.0,
         n_action_steps=5,
         action_dim=action_dim,

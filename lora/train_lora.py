@@ -542,9 +542,10 @@ def validate_smolvla(
                 total_loss += loss.detach().float().item() * batch_size
                 total_samples += batch_size
 
-            avg_val_loss = total_loss / max(1, total_samples)
+        #avg_val_loss = total_loss / max(1, total_samples)
+        
 
-            return avg_val_loss
+        #return avg_val_loss
     policy.train(was_training)
     avg_validation_loss = total_loss / max(1, total_samples)
 
@@ -725,7 +726,8 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
 
 def main():
     # vary the rank
-    evaluation_run(rank=LORA_R)
+    #evaluation_run(rank=LORA_R)
+    train_smolvla()
 
 
 if __name__ == "__main__":

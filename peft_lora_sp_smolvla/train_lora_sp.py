@@ -505,22 +505,21 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
     return test_stats
 
 
-def dump_stats(
-    train_stats: Evaluation_Statistics, test_stats: Evaluation_Statistics | None
-):
-    """ "
-    Dump the Training and Testing Statistic Classes to a JSON file for analytics
-    train_stats: Contains the Training and Validation Statistics (Validation Loss)
-    test_stats: Contains the Testing Stats
+def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statistics):
     """
-
-    STATS_DIR.mkdir(parents=True, exist_ok=True)
-    if train_stats is not None:
-        with open(STATS_DIR / "lora_sp_train_evaluation_statistics.json", "a") as f:
-            json.dump(vars(train_stats), f, indent=4)
-    if test_stats is not None:
-        with open(STATS_DIR / "lora_sp_test_evaluation_statistics.json", "a") as f:
-            json.dump(vars(test_stats), f, indent=4)
+    Dump the Training and Testing Statistic Classes to a JSON file for analytics
+    Write append
+    """
+    if train_stats:
+        training_file = "./outputs/training/qlorasp_train_evaluation_statistics.jsonl"
+        with open(training_file, "a") as f:
+            json.dump(vars(test_stats), f)
+            f.write("\n")
+    if test_stats:
+        test_file = "./outputs/training/lorasp_test_evaluation_statistics.jsonl"
+        with open(test_file, "a") as f:
+            json.dump(vars(test_stats), f)
+            f.write("\n")
 
 
 def construct_smolvla_policy_lora_sp() -> SmolVLAPolicy:

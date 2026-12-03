@@ -737,17 +737,20 @@ def evaluation_run(rank: int = 16):
 
 
 def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statistics):
-    """ "
+    """
     Dump the Training and Testing Statistic Classes to a JSON file for analytics
-    train_stats: Contains the Training and Validation Statistics (Validation Loss)
-    test_stats: Contains the Testing Stats
+    Write append
     """
     if train_stats:
-        with open("./outputs/training/lora_train_evaluation_statistics.json", "a") as f:
-            json.dump(vars(train_stats), f, indent=4)
+        training_file = "./outputs/training/lora_train_evaluation_statistics.jsonl"
+        with open(training_file, "a") as f:
+            json.dump(vars(test_stats), f)
+            f.write("\n")
     if test_stats:
-        with open("./outputs/training/lora_test_evaluation_statistics.json", "a") as f:
-            json.dump(vars(test_stats), f, indent=4)
+        test_file = "./outputs/training/lora_test_evaluation_statistics.jsonl"
+        with open(test_file, "a") as f:
+            json.dump(vars(test_stats), f)
+            f.write("\n")
 
 
 def main():

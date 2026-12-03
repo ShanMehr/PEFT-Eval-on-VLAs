@@ -26,7 +26,7 @@ OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 
 
 # Paramters for Training
-BATCH_SIZE = 20  # set to a higher value like 15
+BATCH_SIZE = 10  # set to a higher value like 15
 GRAD_ACCUM_STEPS = 4
 MAX_STEPS = 8000  # to a higher value like 5000 or 10000
 WARMUP_STEPS = 500  # NUMBER OF warmup steps for learning rate
@@ -37,6 +37,7 @@ VALIDATION_LOSS_INTERVAL = 2000  # how often to run validation
 ACTION_METRIC_LOSS_INTERVAL = (
     250  # how often to log action chunk loss against ground truth
 )
+MAX_NUM_WORKERS = 2
 ACTION_CHUNK_SIZE = 50
 
 LORA_R = 16
@@ -676,7 +677,8 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
 def evaluation_run(rank: int = 16):
     Path("outputs/training").mkdir(parents=True, exist_ok=True)
     cpu_count = os.cpu_count() or 1
-    workers = cpu_count // 2
+    workers = min(cpu_count // 2, MAX_NUM_WORKERS)
+    print("Workers ALlocated: ", workers)
 
     device_str = (
         optimize_cuda_configuration()

@@ -391,6 +391,30 @@ def train_smolvla(
 
                 # PROGRESS THE OPTIMIZER
                 opt_step += 1
+                
+                if opt_step % SAVE_EVERY_STEPS == 0:
+                    save_lora_checkpoint(
+                        policy,
+                        train_preprocess,
+                        _postprocess,
+                        OUTPUT_DIR / f"step_{opt_step}",
+                        optimizer=optimizer,
+                        scheduler=scheduler,
+                        opt_step=opt_step,
+                    )
+
+                if _STOP_REQUESTED:
+                    save_lora_checkpoint(
+                        policy,
+                        train_preprocess,
+                        _postprocess,
+                        OUTPUT_DIR / f"step_{opt_step}",
+                        optimizer=optimizer,
+                        scheduler=scheduler,
+                        opt_step=opt_step,
+                    )
+                    print("Cleanly exited after emergency checkpoint.", flush=True)
+                    return training_stats
 
                 avg_training_loss = validate_smolvla(
                     policy,
@@ -467,7 +491,15 @@ def train_smolvla(
 
             if opt_step >= MAX_STEPS:
                 break
-
+    save_lora_checkpoint(
+        policy,
+        train_preprocess,
+        _postprocess,
+        OUTPUT_DIR / "checkpoint_final",
+        optimizer=optimizer,
+        scheduler=scheduler,
+        opt_step=opt_step,
+    )
     training_stats.total_steps = opt_step
     return training_stats
 

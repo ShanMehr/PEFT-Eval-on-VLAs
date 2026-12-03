@@ -156,7 +156,6 @@ def find_latest_checkpoint(output_dir: Path) -> Path | None:
     candidates.sort(key=lambda x: x[0])
     return candidates[-1][1]
 
-
 def save_qlora_checkpoint(
     policy: SmolVLAPolicy,
     preprocess,
@@ -196,6 +195,10 @@ def save_qlora_checkpoint(
             else None,
         }
         torch.save(training_state, tmp_dir / "training_state.pt")
+
+    if save_dir.exists():
+        shutil.rmtree(save_dir)
+    tmp_dir.rename(save_dir)
 
     print(f"Saved QLoRA checkpoint to {save_dir} (step {opt_step})", flush=True)
 
@@ -322,7 +325,7 @@ def validate_smolvla(
     validation_dataloader,
     validation_dataset_preprocessor,
     device_str: str,
-    device: str,
+    #device: str, Duplicate I think
     workers: int = 0,
 ) -> float:
     print("Validating Model", flush=True)
@@ -635,7 +638,7 @@ def train_smolvla(
     )
     validation_dataset = LeRobotDataset(
         DATASET_ID,
-        episodes=train_episodes,
+        episodes=val_episodes,
         delta_timestamps=validation_delta_time_steps,
     )
 
@@ -1047,18 +1050,35 @@ def evaluation_run(rank: int = 16):
 
     # Reproducible shuffle by SEED
     rng = np.random.default_rng(SPLIT_SEED)
-    shuffled_episodes = rng.permutation(all_episodes)
-
+    shuffled_episodes = rng.permutation(all_episodes) # rng.permutation is unstratified i.e it's not mix up episodes for all the tasks it should take 50 episodes(or so) per task libero suite
     # 80 train / 10 val / 10 test split
     # no k fold cross validation as training takes a while, we also train in rl
-    n = len(shuffled_episodes)
+    #n = len(shuffled_episodes)
 
-    train_end = int(0.80 * n)
-    val_end = int(0.90 * n)
+    #train_end = int(0.80 * n)
+    #val_end = int(0.90 * n)
 
-    train_episodes = shuffled_episodes[:train_end].tolist()
-    validation_episodes = shuffled_episodes[train_end:val_end].tolist()
-    test_episodes = shuffled_episodes[val_end:].tolist()
+    #train_episodes = shuffled_episodes[:train_end].tolist()
+    #validation_episodes = shuffled_episodes[train_end:val_end].tolist()
+    #test_episodes = shuffled_episodes[val_end:].tolist()
+
+    for ep_idx, ep_info in enumerate(meta_dataset.meta.episodes):
+        task_id = (
+            ep_info["tasks"][0]
+            if isinstance(ep_info.get("tasks"), list)
+            else ep_info.get("task_index", 0)
+        )
+        episodes_by_task[task_id].append(ep_idx)
+
+    train_episodes, validation_episodes, test_episodes = [], [], []
+    for task_id, ep_list in sorted(episodes_by_task.items()):
+        perm = rng.permutation(ep_list)
+        n_task = len(perm)
+        t_end = int(0.80 * n_task)
+        v_end = int(0.90 * n_task)
+        train_episodes.extend(perm[:t_end].tolist())
+        validation_episodes.extend(perm[t_end:v_end].tolist())
+        test_episodes.extend(perm[v_end:].tolist())
 
     print(f"Statistics of Dataset Evaluation: {n}")
     print(f"Training Total episodes: {n}")

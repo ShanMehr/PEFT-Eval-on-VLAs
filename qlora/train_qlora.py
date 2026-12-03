@@ -403,9 +403,6 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
     total_loss = 0.0
     total_samples = 0
 
-    total_mse = 0.0
-    total_mae = 0.0
-
     policy.eval()
     policy.reset()
 

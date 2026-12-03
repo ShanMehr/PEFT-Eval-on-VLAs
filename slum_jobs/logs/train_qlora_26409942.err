@@ -1,13 +1,0 @@
- WARN cache for Repodata at /home/imeher/.cache/rattler/cache/repodata is on a network/parallel filesystem (NFS/SMB/FUSE/BeeGFS/Lustre/GPFS/CephFS), redirected to /tmp/pixi-cache-imeher/repodata for this run. Set [cache.repodata] in config.toml or PIXI_CACHE_DIR to override, or [cache.netfs-redirect] = "never" to keep the original path.
-✨ Pixi task (train_qlora in cuda): python3 -m qlora.train_qlora
-Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 1132.30it/s]
-Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
-WARNING:huggingface_hub.utils._http:Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
-[transformers] `torch_dtype` is deprecated! Use `dtype` instead!
-Loading weights:   0%|          | 0/489 [00:00<?, ?it/s]Loading weights:   0%|          | 1/489 [00:00<02:12,  3.67it/s]Loading weights:  17%|█▋        | 82/489 [00:00<00:01, 280.21it/s]Loading weights:  27%|██▋       | 130/489 [00:00<00:01, 342.44it/s]Loading weights:  36%|███▋      | 178/489 [00:00<00:00, 357.52it/s]Loading weights:  45%|████▌     | 222/489 [00:00<00:00, 372.28it/s]Loading weights:  54%|█████▍    | 266/489 [00:00<00:00, 383.46it/s]Loading weights:  70%|███████   | 343/489 [00:00<00:00, 493.73it/s]Loading weights:  91%|█████████ | 445/489 [00:01<00:00, 624.02it/s]Loading weights: 100%|██████████| 489/489 [00:01<00:00, 454.54it/s]
-Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 1873.08it/s]
-Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 1692.62it/s]
-Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 1942.03it/s]
-Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 1986.17it/s]
-/home/imeher/deep-learning-projects/PEFT-Eval-on-VLAs/.pixi/envs/cuda/lib/python3.12/site-packages/bitsandbytes/backends/cuda/ops.py:957: UserWarning: inner dimension (480) is not aligned for fast kernel with blocksize=64, falling back to slower implementation.
-  warn(

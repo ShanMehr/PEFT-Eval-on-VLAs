@@ -66,6 +66,7 @@ def build_delta_timestamps(policy_cfg, fps, expected_steps):
 def training_normalization_stats(dataset, episodes):
     return dataset.meta.stats
 
+
 def make_processors(policy, train_stats, device_str):
     # Explicitly override saved normalization buffers for pretrained pipelines.
     return make_pre_post_processors(
@@ -1130,14 +1131,14 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     Dump the Training and Testing Statistic Classes to a JSON file for analytics
     Write append
     """
-    if train_stats:
+    if train_stats is not None:
         training_file = (
             "./outputs/training/phase_lora_train_evaluation_statistics.jsonl"
         )
         with open(training_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")
-    if test_stats:
+    if test_stats is not None:
         test_file = "./outputs/training/phase_lora_test_evaluation_statistics.jsonl"
         with open(test_file, "a") as f:
             json.dump(vars(test_stats), f)
@@ -1389,6 +1390,15 @@ def train_smolvla(
                 if val_loss < best_val_loss:
                     best_val_loss = val_loss
                     save_phase_lora_checkpoint(policy, phase_lora_cfg, BEST_CKPT_PATH)
+
+            # SIGTERM/SIGWARN before SIGKILL (interactive sessions)
+            if _STOP_REQUESTED:
+                save_phase_lora_checkpoint(policy, phase_lora_cfg, BEST_CKPT_PATH)
+                training_stats.total_steps = opt_step
+                dump_stats(train_stats=training_stats, test_stats=None)
+                print("Cleanly exited after emergency checkpoint.", flush=True)
+                return training_stats
+
             # TODO: Periodic checkpoint saving
             if opt_step % SAVE_EVERY_STEPS == 0:
                 save_phase_lora_checkpoint(

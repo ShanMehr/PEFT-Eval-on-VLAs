@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import shutil  # add to top imports
 import signal
 import sys
 import warnings
@@ -22,14 +23,21 @@ os.environ["PYTHONWARNINGS"] = "ignore"
 MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
 OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
-BATCH_SIZE = 4  # set to a higher value like 15
+
+
+# Paramters for Training
+BATCH_SIZE = 100  # set to a higher value like 15
 GRAD_ACCUM_STEPS = 4
-MAX_STEPS = 10  # to a higher value like 5000 or 10000
-LEARNING_RATE = 1e-4
-WARMUP_STEPS = 500
+MAX_STEPS = 8000  # to a higher value like 5000 or 10000
+WARMUP_STEPS = 500  # NUMBER OF warmup steps for learning rate
 SPLIT_SEED = 43  # set to random number
-SAVE_EVERY_STEPS = 1000  # 2500 takes too long about 20 minutes
+SAVE_EVERY_STEPS = 500  # 2500 takes too long about 20 minutes
 LOG_EVERY_STEPS = 50
+VALIDATION_LOSS_INTERVAL = 2000  # how often to run validation
+ACTION_METRIC_LOSS_INTERVAL = (
+    250  # how often to log action chunk loss against ground truth
+)
+ACTION_CHUNK_SIZE = 50
 
 
 DRY_RUN = "--dry-run" in sys.argv
@@ -39,6 +47,7 @@ NO_RESUME = "--no-resume" in sys.argv
 LORA_R = 16
 LORA_ALPHA = 32
 LORA_DROPOUT = 0.05
+LEARNING_RATE = 1e-4
 
 # Signal handling
 _STOP_REQUESTED = False
@@ -71,7 +80,7 @@ def build_delta_timestamps(policy_cfg, fps: float):
     if chunk_size is None:
         # if the action chunk is not initialized, use the default n_action_steps
         # otherwise we choose the action chunk to be 50, as per the default in SmolVLA paper
-        default_action_chunk_size = 50
+        default_action_chunk_size = ACTION_CHUNK_SIZE
         chunk_size = getattr(policy_cfg, "n_action_steps", default_action_chunk_size)
 
     # convert frame rate to delta timestamps in seconds
@@ -217,9 +226,6 @@ def construct_smolvla_policy_lora(rank: int) -> SmolVLAPolicy:
     smolva_policy.model.vlm_with_expert.print_trainable_parameters()
 
     return smolva_policy
-
-
-import shutil  # add to top imports
 
 
 def save_lora_checkpoint(
@@ -494,7 +500,7 @@ def train_smolvla(
                     )
 
                 # Store hte validation_loss for every 1000 steps
-                if opt_step % 1000 == 0:
+                if opt_step % VALIDATION_LOSS_INTERVAL == 0:
                     val_average_loss = validate_smolvla(
                         policy,
                         val_episodes,

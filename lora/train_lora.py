@@ -142,6 +142,7 @@ def compute_action_metrics(policy, batch):
 
     finally:
         # continue training
+        policy.reset()
         policy.train(was_training)
 
 

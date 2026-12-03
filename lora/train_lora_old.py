@@ -724,7 +724,7 @@ def evaluation_run(rank: int = 16):
         num_workers=workers,
         device_str=device_str,
     )
-    test_statistics  = None
+    test_statistics = None
     if not _STOP_REQUESTED:
         test_statistics: Evaluation_Statistics = test_smolvla(
             policy=smolvla,

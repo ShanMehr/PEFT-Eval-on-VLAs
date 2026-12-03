@@ -1,0 +1,2 @@
+ WARN cache for Repodata at /home/imeher/.cache/rattler/cache/repodata is on a network/parallel filesystem (NFS/SMB/FUSE/BeeGFS/Lustre/GPFS/CephFS), redirected to /tmp/pixi-cache-imeher/repodata for this run. Set [cache.repodata] in config.toml or PIXI_CACHE_DIR to override, or [cache.netfs-redirect] = "never" to keep the original path.
+✨ Pixi task (train_qlora in cuda): python3 -m qlora.train_qlora

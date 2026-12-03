@@ -1,0 +1,128 @@
+Job ID: 26408472 | Node: hive-dc-7-7-58 | GPU: 0
+NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 97887 MiB
+Workers ALlocated:  2
+GPU: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition
+Compute Capability: (12, 0)
+Flash Attention: True
+Memory Efficient: True
+Math: True
+BF16 Supported: True
+Statistics of Dataset Evaluation: 1693
+Training Total episodes: 1693
+Train: 1354
+Validation: 169
+Test: 170
+Loading base policy: HuggingFaceVLA/smolvla_libero
+Loading  HuggingFaceTB/SmolVLM2-500M-Instruct weights ...
+trainable params: 14,483,456 || all params: 618,662,560 || trainable%: 2.3411
+Starting LoRA training from step 0 to 6000...
+Step 50/6000 | Flow-Matching Loss: 0.3964 | Running Loss: 79.2703 | LR: 1.00e-05 | Gradient Norm: 0.29 GB Peak VRAM: 10.57 GB
+Step 100/6000 | Flow-Matching Loss: 0.3830 | Running Loss: 76.6010 | LR: 2.00e-05 | Gradient Norm: 0.26 GB Peak VRAM: 10.57 GB
+Step 150/6000 | Flow-Matching Loss: 0.3851 | Running Loss: 77.0289 | LR: 3.00e-05 | Gradient Norm: 0.31 GB Peak VRAM: 10.57 GB
+Step 200/6000 | Flow-Matching Loss: 0.3893 | Running Loss: 77.8628 | LR: 4.00e-05 | Gradient Norm: 0.30 GB Peak VRAM: 10.57 GB
+Step 250/6000 | Flow-Matching Loss: 0.3884 | Running Loss: 77.6867 | LR: 5.00e-05 | Gradient Norm: 0.29 GB Peak VRAM: 10.57 GB
+Action MSE: 0.361040 | Action MAE: 0.369511
+Step 300/6000 | Flow-Matching Loss: 0.3938 | Running Loss: 78.7622 | LR: 6.00e-05 | Gradient Norm: 0.28 GB Peak VRAM: 10.57 GB
+Step 350/6000 | Flow-Matching Loss: 0.3889 | Running Loss: 77.7710 | LR: 7.00e-05 | Gradient Norm: 0.29 GB Peak VRAM: 10.57 GB
+Step 400/6000 | Flow-Matching Loss: 0.3887 | Running Loss: 77.7340 | LR: 8.00e-05 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Step 450/6000 | Flow-Matching Loss: 0.3861 | Running Loss: 77.2218 | LR: 9.00e-05 | Gradient Norm: 0.30 GB Peak VRAM: 10.57 GB
+Saved LoRA checkpoint to outputs/smolvla_qlora_libero_train/step_500 (step 500)
+Step 500/6000 | Flow-Matching Loss: 0.3819 | Running Loss: 76.3832 | LR: 1.00e-04 | Gradient Norm: 0.25 GB Peak VRAM: 10.57 GB
+Action MSE: 0.492510 | Action MAE: 0.449283
+Step 550/6000 | Flow-Matching Loss: 0.3807 | Running Loss: 76.1315 | LR: 1.00e-04 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Step 600/6000 | Flow-Matching Loss: 0.3833 | Running Loss: 76.6634 | LR: 9.99e-05 | Gradient Norm: 0.31 GB Peak VRAM: 10.57 GB
+Step 650/6000 | Flow-Matching Loss: 0.3839 | Running Loss: 76.7801 | LR: 9.98e-05 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Step 700/6000 | Flow-Matching Loss: 0.3802 | Running Loss: 76.0365 | LR: 9.97e-05 | Gradient Norm: 0.21 GB Peak VRAM: 10.57 GB
+Step 750/6000 | Flow-Matching Loss: 0.3854 | Running Loss: 77.0739 | LR: 9.95e-05 | Gradient Norm: 0.17 GB Peak VRAM: 10.57 GB
+Action MSE: 0.448161 | Action MAE: 0.452854
+Step 800/6000 | Flow-Matching Loss: 0.3815 | Running Loss: 76.3026 | LR: 9.93e-05 | Gradient Norm: 0.21 GB Peak VRAM: 10.57 GB
+Step 850/6000 | Flow-Matching Loss: 0.3812 | Running Loss: 76.2396 | LR: 9.90e-05 | Gradient Norm: 0.19 GB Peak VRAM: 10.57 GB
+Step 900/6000 | Flow-Matching Loss: 0.3864 | Running Loss: 77.2860 | LR: 9.87e-05 | Gradient Norm: 0.20 GB Peak VRAM: 10.57 GB
+Step 950/6000 | Flow-Matching Loss: 0.3867 | Running Loss: 77.3477 | LR: 9.84e-05 | Gradient Norm: 0.29 GB Peak VRAM: 10.57 GB
+Saved LoRA checkpoint to outputs/smolvla_qlora_libero_train/step_1000 (step 1000)
+Step 1000/6000 | Flow-Matching Loss: 0.3793 | Running Loss: 75.8595 | LR: 9.80e-05 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Action MSE: 0.574699 | Action MAE: 0.491613
+Step 1050/6000 | Flow-Matching Loss: 0.3848 | Running Loss: 76.9661 | LR: 9.76e-05 | Gradient Norm: 0.20 GB Peak VRAM: 10.57 GB
+Step 1100/6000 | Flow-Matching Loss: 0.3786 | Running Loss: 75.7195 | LR: 9.71e-05 | Gradient Norm: 0.29 GB Peak VRAM: 10.57 GB
+Step 1150/6000 | Flow-Matching Loss: 0.3802 | Running Loss: 76.0464 | LR: 9.66e-05 | Gradient Norm: 0.25 GB Peak VRAM: 10.57 GB
+Step 1200/6000 | Flow-Matching Loss: 0.3792 | Running Loss: 75.8354 | LR: 9.61e-05 | Gradient Norm: 0.19 GB Peak VRAM: 10.57 GB
+Step 1250/6000 | Flow-Matching Loss: 0.3790 | Running Loss: 75.8063 | LR: 9.55e-05 | Gradient Norm: 0.26 GB Peak VRAM: 10.57 GB
+Action MSE: 0.268519 | Action MAE: 0.338351
+Step 1300/6000 | Flow-Matching Loss: 0.3819 | Running Loss: 76.3802 | LR: 9.49e-05 | Gradient Norm: 0.21 GB Peak VRAM: 10.57 GB
+Step 1350/6000 | Flow-Matching Loss: 0.3819 | Running Loss: 76.3793 | LR: 9.42e-05 | Gradient Norm: 0.22 GB Peak VRAM: 10.57 GB
+Step 1400/6000 | Flow-Matching Loss: 0.3760 | Running Loss: 75.2036 | LR: 9.36e-05 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Step 1450/6000 | Flow-Matching Loss: 0.3840 | Running Loss: 76.7947 | LR: 9.28e-05 | Gradient Norm: 0.44 GB Peak VRAM: 10.57 GB
+Saved LoRA checkpoint to outputs/smolvla_qlora_libero_train/step_1500 (step 1500)
+Step 1500/6000 | Flow-Matching Loss: 0.3823 | Running Loss: 76.4656 | LR: 9.21e-05 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Action MSE: 0.316660 | Action MAE: 0.365649
+Step 1550/6000 | Flow-Matching Loss: 0.3802 | Running Loss: 76.0318 | LR: 9.13e-05 | Gradient Norm: 0.20 GB Peak VRAM: 10.57 GB
+Step 1600/6000 | Flow-Matching Loss: 0.3817 | Running Loss: 76.3426 | LR: 9.05e-05 | Gradient Norm: 0.18 GB Peak VRAM: 10.57 GB
+Step 1650/6000 | Flow-Matching Loss: 0.3783 | Running Loss: 75.6678 | LR: 8.96e-05 | Gradient Norm: 0.22 GB Peak VRAM: 10.57 GB
+Step 1700/6000 | Flow-Matching Loss: 0.3748 | Running Loss: 74.9634 | LR: 8.87e-05 | Gradient Norm: 0.31 GB Peak VRAM: 10.57 GB
+Step 1750/6000 | Flow-Matching Loss: 0.3830 | Running Loss: 76.5985 | LR: 8.78e-05 | Gradient Norm: 0.32 GB Peak VRAM: 10.57 GB
+Action MSE: 0.352599 | Action MAE: 0.376258
+Step 1800/6000 | Flow-Matching Loss: 0.3799 | Running Loss: 75.9806 | LR: 8.69e-05 | Gradient Norm: 0.28 GB Peak VRAM: 10.57 GB
+Step 1850/6000 | Flow-Matching Loss: 0.3759 | Running Loss: 75.1740 | LR: 8.59e-05 | Gradient Norm: 0.28 GB Peak VRAM: 10.57 GB
+Step 1900/6000 | Flow-Matching Loss: 0.3806 | Running Loss: 76.1193 | LR: 8.49e-05 | Gradient Norm: 0.20 GB Peak VRAM: 10.57 GB
+Step 1950/6000 | Flow-Matching Loss: 0.3711 | Running Loss: 74.2122 | LR: 8.38e-05 | Gradient Norm: 0.18 GB Peak VRAM: 10.57 GB
+Saved LoRA checkpoint to outputs/smolvla_qlora_libero_train/step_2000 (step 2000)
+Step 2000/6000 | Flow-Matching Loss: 0.3725 | Running Loss: 74.5043 | LR: 8.28e-05 | Gradient Norm: 0.32 GB Peak VRAM: 10.57 GB
+Action MSE: 0.377601 | Action MAE: 0.395529
+Validating Model
+Step 2050/6000 | Flow-Matching Loss: 0.3748 | Running Loss: 74.9577 | LR: 8.17e-05 | Gradient Norm: 0.19 GB Peak VRAM: 10.57 GB
+Step 2100/6000 | Flow-Matching Loss: 0.3744 | Running Loss: 74.8847 | LR: 8.06e-05 | Gradient Norm: 0.22 GB Peak VRAM: 10.57 GB
+Step 2150/6000 | Flow-Matching Loss: 0.3787 | Running Loss: 75.7354 | LR: 7.94e-05 | Gradient Norm: 0.26 GB Peak VRAM: 10.57 GB
+Step 2200/6000 | Flow-Matching Loss: 0.3760 | Running Loss: 75.1992 | LR: 7.82e-05 | Gradient Norm: 0.18 GB Peak VRAM: 10.57 GB
+Step 2250/6000 | Flow-Matching Loss: 0.3761 | Running Loss: 75.2145 | LR: 7.71e-05 | Gradient Norm: 0.21 GB Peak VRAM: 10.57 GB
+Action MSE: 0.282457 | Action MAE: 0.348206
+Step 2300/6000 | Flow-Matching Loss: 0.3774 | Running Loss: 75.4821 | LR: 7.58e-05 | Gradient Norm: 0.24 GB Peak VRAM: 10.57 GB
+Step 2350/6000 | Flow-Matching Loss: 0.3786 | Running Loss: 75.7232 | LR: 7.46e-05 | Gradient Norm: 0.32 GB Peak VRAM: 10.57 GB
+Step 2400/6000 | Flow-Matching Loss: 0.3763 | Running Loss: 75.2521 | LR: 7.34e-05 | Gradient Norm: 0.24 GB Peak VRAM: 10.57 GB
+Step 2450/6000 | Flow-Matching Loss: 0.3757 | Running Loss: 75.1305 | LR: 7.21e-05 | Gradient Norm: 0.28 GB Peak VRAM: 10.57 GB
+Saved LoRA checkpoint to outputs/smolvla_qlora_libero_train/step_2500 (step 2500)
+Step 2500/6000 | Flow-Matching Loss: 0.3772 | Running Loss: 75.4465 | LR: 7.08e-05 | Gradient Norm: 0.20 GB Peak VRAM: 10.57 GB
+Action MSE: 0.347135 | Action MAE: 0.376724
+Step 2550/6000 | Flow-Matching Loss: 0.3737 | Running Loss: 74.7409 | LR: 6.95e-05 | Gradient Norm: 0.25 GB Peak VRAM: 10.57 GB
+Step 2600/6000 | Flow-Matching Loss: 0.3758 | Running Loss: 75.1605 | LR: 6.82e-05 | Gradient Norm: 0.28 GB Peak VRAM: 10.57 GB
+Step 2650/6000 | Flow-Matching Loss: 0.3754 | Running Loss: 75.0837 | LR: 6.68e-05 | Gradient Norm: 0.20 GB Peak VRAM: 10.57 GB
+Step 2700/6000 | Flow-Matching Loss: 0.3750 | Running Loss: 74.9988 | LR: 6.55e-05 | Gradient Norm: 0.20 GB Peak VRAM: 10.57 GB
+Step 2750/6000 | Flow-Matching Loss: 0.3684 | Running Loss: 73.6795 | LR: 6.41e-05 | Gradient Norm: 0.34 GB Peak VRAM: 10.57 GB
+Action MSE: 0.430985 | Action MAE: 0.394452
+Step 2800/6000 | Flow-Matching Loss: 0.3690 | Running Loss: 73.8017 | LR: 6.27e-05 | Gradient Norm: 0.25 GB Peak VRAM: 10.57 GB
+Step 2850/6000 | Flow-Matching Loss: 0.3746 | Running Loss: 74.9217 | LR: 6.14e-05 | Gradient Norm: 0.21 GB Peak VRAM: 10.57 GB
+Step 2900/6000 | Flow-Matching Loss: 0.3778 | Running Loss: 75.5568 | LR: 6.00e-05 | Gradient Norm: 0.25 GB Peak VRAM: 10.57 GB
+Step 2950/6000 | Flow-Matching Loss: 0.3724 | Running Loss: 74.4799 | LR: 5.86e-05 | Gradient Norm: 0.35 GB Peak VRAM: 10.57 GB
+Saved LoRA checkpoint to outputs/smolvla_qlora_libero_train/step_3000 (step 3000)
+Step 3000/6000 | Flow-Matching Loss: 0.3825 | Running Loss: 76.4935 | LR: 5.71e-05 | Gradient Norm: 0.25 GB Peak VRAM: 10.57 GB
+Action MSE: 0.437414 | Action MAE: 0.416516
+Step 3050/6000 | Flow-Matching Loss: 0.3734 | Running Loss: 74.6741 | LR: 5.57e-05 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Step 3100/6000 | Flow-Matching Loss: 0.3728 | Running Loss: 74.5625 | LR: 5.43e-05 | Gradient Norm: 0.25 GB Peak VRAM: 10.57 GB
+Step 3150/6000 | Flow-Matching Loss: 0.3774 | Running Loss: 75.4746 | LR: 5.29e-05 | Gradient Norm: 0.27 GB Peak VRAM: 10.57 GB
+Step 3200/6000 | Flow-Matching Loss: 0.3674 | Running Loss: 73.4876 | LR: 5.15e-05 | Gradient Norm: 0.29 GB Peak VRAM: 10.57 GB
+Step 3250/6000 | Flow-Matching Loss: 0.3708 | Running Loss: 74.1671 | LR: 5.00e-05 | Gradient Norm: 0.20 GB Peak VRAM: 10.57 GB
+Action MSE: 0.394925 | Action MAE: 0.408722
+Step 3300/6000 | Flow-Matching Loss: 0.3757 | Running Loss: 75.1456 | LR: 4.86e-05 | Gradient Norm: 0.25 GB Peak VRAM: 10.57 GB
+Step 3350/6000 | Flow-Matching Loss: 0.3793 | Running Loss: 75.8593 | LR: 4.72e-05 | Gradient Norm: 0.24 GB Peak VRAM: 10.57 GB
+Step 3400/6000 | Flow-Matching Loss: 0.3657 | Running Loss: 73.1498 | LR: 4.57e-05 | Gradient Norm: 0.30 GB Peak VRAM: 10.57 GB
+Step 3450/6000 | Flow-Matching Loss: 0.3700 | Running Loss: 73.9921 | LR: 4.43e-05 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Saved LoRA checkpoint to outputs/smolvla_qlora_libero_train/step_3500 (step 3500)
+Step 3500/6000 | Flow-Matching Loss: 0.3744 | Running Loss: 74.8849 | LR: 4.29e-05 | Gradient Norm: 0.24 GB Peak VRAM: 10.57 GB
+Action MSE: 0.423982 | Action MAE: 0.398910
+Step 3550/6000 | Flow-Matching Loss: 0.3789 | Running Loss: 75.7755 | LR: 4.15e-05 | Gradient Norm: 0.32 GB Peak VRAM: 10.57 GB
+Step 3600/6000 | Flow-Matching Loss: 0.3655 | Running Loss: 73.1085 | LR: 4.01e-05 | Gradient Norm: 0.29 GB Peak VRAM: 10.57 GB
+Step 3650/6000 | Flow-Matching Loss: 0.3627 | Running Loss: 72.5488 | LR: 3.87e-05 | Gradient Norm: 0.31 GB Peak VRAM: 10.57 GB
+Step 3700/6000 | Flow-Matching Loss: 0.3696 | Running Loss: 73.9155 | LR: 3.73e-05 | Gradient Norm: 0.31 GB Peak VRAM: 10.57 GB
+Step 3750/6000 | Flow-Matching Loss: 0.3601 | Running Loss: 72.0216 | LR: 3.59e-05 | Gradient Norm: 0.24 GB Peak VRAM: 10.57 GB
+Action MSE: 0.362818 | Action MAE: 0.386405
+Step 3800/6000 | Flow-Matching Loss: 0.3683 | Running Loss: 73.6602 | LR: 3.46e-05 | Gradient Norm: 0.30 GB Peak VRAM: 10.57 GB
+Step 3850/6000 | Flow-Matching Loss: 0.3681 | Running Loss: 73.6159 | LR: 3.32e-05 | Gradient Norm: 0.27 GB Peak VRAM: 10.57 GB
+Step 3900/6000 | Flow-Matching Loss: 0.3650 | Running Loss: 73.0032 | LR: 3.19e-05 | Gradient Norm: 0.21 GB Peak VRAM: 10.57 GB
+Step 3950/6000 | Flow-Matching Loss: 0.3707 | Running Loss: 74.1417 | LR: 3.06e-05 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Saved LoRA checkpoint to outputs/smolvla_qlora_libero_train/step_4000 (step 4000)
+Step 4000/6000 | Flow-Matching Loss: 0.3634 | Running Loss: 72.6751 | LR: 2.93e-05 | Gradient Norm: 0.23 GB Peak VRAM: 10.57 GB
+Action MSE: 0.416303 | Action MAE: 0.415483
+Validating Model
+Step 4050/6000 | Flow-Matching Loss: 0.3685 | Running Loss: 73.7024 | LR: 2.80e-05 | Gradient Norm: 0.24 GB Peak VRAM: 10.57 GB
+Step 4100/6000 | Flow-Matching Loss: 0.3653 | Running Loss: 73.0580 | LR: 2.67e-05 | Gradient Norm: 0.27 GB Peak VRAM: 10.57 GB
+Step 4150/6000 | Flow-Matching Loss: 0.3677 | Running Loss: 73.5303 | LR: 2.54e-05 | Gradient Norm: 0.28 GB Peak VRAM: 10.57 GB
+Step 4200/6000 | Flow-Matching Loss: 0.3634 | Running Loss: 72.6807 | LR: 2.42e-05 | Gradient Norm: 0.33 GB Peak VRAM: 10.57 GB

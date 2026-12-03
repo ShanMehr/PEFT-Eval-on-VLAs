@@ -403,6 +403,9 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
     total_loss = 0.0
     total_samples = 0
 
+    total_mse = 0.0
+    total_mae = 0.0
+
     policy.eval()
     policy.reset()
 
@@ -471,12 +474,14 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     Dump the Training and Testing Statistic Classes to a JSON file for analytics
     Write append
     """
-    if train_stats:
+    out_dir = Path("./outputs/training")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if train_stats is not None:
         training_file = "./outputs/training/qlora_train_evaluation_statistics.jsonl"
         with open(training_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")
-    if test_stats:
+    if test_stats is not None:
         test_file = "./outputs/training/qlora_test_evaluation_statistics.jsonl"
         with open(test_file, "a") as f:
             json.dump(vars(test_stats), f)

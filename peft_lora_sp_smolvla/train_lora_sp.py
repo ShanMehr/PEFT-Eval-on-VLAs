@@ -516,10 +516,10 @@ def dump_stats(
 
     STATS_DIR.mkdir(parents=True, exist_ok=True)
     if train_stats is not None:
-        with open(STATS_DIR / "lora_sp_train_evaluation_statistics.json", "w") as f:
+        with open(STATS_DIR / "lora_sp_train_evaluation_statistics.json", "a") as f:
             json.dump(vars(train_stats), f, indent=4)
     if test_stats is not None:
-        with open(STATS_DIR / "lora_sp_test_evaluation_statistics.json", "w") as f:
+        with open(STATS_DIR / "lora_sp_test_evaluation_statistics.json", "a") as f:
             json.dump(vars(test_stats), f, indent=4)
 
 

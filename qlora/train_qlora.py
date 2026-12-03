@@ -476,10 +476,10 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     test_stats: Contains the Testing Stats
     """
     if train_stats:
-        with open("./outputs/training/lora_train_evaluation_statistics.json", "w") as f:
+        with open("./outputs/training/lora_train_evaluation_statistics.json", "a") as f:
             json.dump(vars(train_stats), f, indent=4)
     if test_stats:
-        with open("./outputs/training/lora_test_evaluation_statistics.json", "w") as f:
+        with open("./outputs/training/lora_test_evaluation_statistics.json", "a") as f:
             json.dump(vars(test_stats), f, indent=4)
 
 

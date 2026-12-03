@@ -300,7 +300,7 @@ def validate_smolvla(
     validation_dataloader,
     validation_dataset_preprocessor,
     device_str: str,
-    device: str,
+    #device: str, Duplicate I think
     workers: int = 0,
 ) -> float:
     print("Validating Model", flush=True)

@@ -521,9 +521,11 @@ def train_smolvla(
                         running_loss=running_loss,
                         running_loss_count=running_loss_count,
                     )
-                    print("Cleanly exited after emergency checkpoint.", flush=True)
 
                     training_stats.total_steps = opt_step
+                    dump_stats(train_stats=training_stats, test_stats=None)
+                    print("Cleanly exited after emergency checkpoint.", flush=True)
+
                     return training_stats
 
                 if opt_step % LOG_EVERY_STEPS == 0:
@@ -831,12 +833,14 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     Dump the Training and Testing Statistic Classes to a JSON file for analytics
     Write append
     """
-    if train_stats:
+    out_dir = Path("./outputs/training")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if train_stats is not None:
         training_file = "./outputs/training/lora_train_evaluation_statistics.jsonl"
         with open(training_file, "a") as f:
             json.dump(vars(test_stats), f)
             f.write("\n")
-    if test_stats:
+    if test_stats is not None:
         test_file = "./outputs/training/lora_test_evaluation_statistics.jsonl"
         with open(test_file, "a") as f:
             json.dump(vars(test_stats), f)

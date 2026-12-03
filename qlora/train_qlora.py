@@ -819,8 +819,10 @@ def train_smolvla(
                         scheduler=scheduler,
                         opt_step=opt_step,
                     )
-                    print("Cleanly exited after emergency checkpoint.", flush=True)
+
                     training_stats.total_steps = opt_step
+                    dump_stats(train_stats=training_stats, test_stats=None)
+                    print("Cleanly exited after emergency checkpoint.", flush=True)
                     return training_stats
 
             if opt_step >= MAX_STEPS:

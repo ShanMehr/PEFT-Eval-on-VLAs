@@ -192,7 +192,6 @@ class Evaluation_Statistics:
     peak_vram_gb: float = 0
 
 
-
 def construct_smolvla_policy_lora(rank: int) -> SmolVLAPolicy:
     print(f"Loading base policy: {MODEL_ID}", flush=True)
     smolva_policy = SmolVLAPolicy.from_pretrained(MODEL_ID)
@@ -662,11 +661,11 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     test_stats: Contains the Testing Stats
     """
     if train_stats:
-        with open("./lora_train_evaluation_statistics.json", "w") as f:
+        with open("./qlora_train_evaluation_statistics.json", "w") as f:
             json.dump(vars(train_stats), f, indent=4)
     if test_stats:
-        with open("./lora_test_evaluation_statistics.json", "w") as f:
-            json.dump(vars(train_stats), f, indent=4)
+        with open("./qlora_test_evaluation_statistics.json", "w") as f:
+            json.dump(vars(test_stats), f, indent=4)
 
 
 def main():

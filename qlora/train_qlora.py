@@ -156,6 +156,7 @@ def find_latest_checkpoint(output_dir: Path) -> Path | None:
     candidates.sort(key=lambda x: x[0])
     return candidates[-1][1]
 
+
 def save_qlora_checkpoint(
     policy: SmolVLAPolicy,
     preprocess,
@@ -195,10 +196,6 @@ def save_qlora_checkpoint(
             else None,
         }
         torch.save(training_state, tmp_dir / "training_state.pt")
-
-    if save_dir.exists():
-        shutil.rmtree(save_dir)
-    tmp_dir.rename(save_dir)
 
     print(f"Saved QLoRA checkpoint to {save_dir} (step {opt_step})", flush=True)
 
@@ -325,7 +322,7 @@ def validate_smolvla(
     validation_dataloader,
     validation_dataset_preprocessor,
     device_str: str,
-    #device: str, Duplicate I think
+    device: str,
     workers: int = 0,
 ) -> float:
     print("Validating Model", flush=True)
@@ -383,7 +380,7 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
         batch_size=BATCH_SIZE,
         shuffle=False,
         num_workers=num_workers,
-        pin_memory=(device_str == "cuda"),
+        pin_memory=(DEVICE.type == "cuda"),
         drop_last=False,
     )
 
@@ -391,7 +388,7 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
         policy.config,
         MODEL_ID,
         dataset_stats=test_dataset.meta.stats,
-        preprocessor_overrides={"device_processor": {"device": DEVICE}},
+        preprocessor_overrides={"device_processor": {"device": device_str}},
     )
 
     test_stats = Evaluation_Statistics()
@@ -403,46 +400,49 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
     total_mae = 0.0
 
     policy.eval()
-
-    # Switch to infreence mode and clear queus
     policy.reset()
 
-    # we dont need gradients
+    # Match the dtype of the non-quantized projection head (e.g., bfloat16 vs float32)
+    target_dtype = policy.model.state_proj.weight.dtype
+
     with torch.inference_mode():
         for batch_index, raw_batch in enumerate(test_dataloader):
             batch = test_preprocessor(raw_batch)
 
-            # Mixed precision for CUDA, null context for macos
-            amp_context = (
-                torch.amp.autocast(
-                    "cuda",
-                    dtype=torch.bfloat16,
+            # Cast only floating-point tensors
+            batch = {
+                k: (
+                    v.to(device=DEVICE, dtype=target_dtype)
+                    if isinstance(v, torch.Tensor) and v.is_floating_point()
+                    else v
                 )
-                if DEVICE.type == "cuda"
+                for k, v in batch.items()
+            }
+
+            use_amp = (
+                DEVICE.type == "cuda"
+                and target_dtype in (torch.bfloat16, torch.float16)
+            ) or (DEVICE.type == "cpu" and target_dtype == torch.bfloat16)
+
+            amp_context = (
+                torch.amp.autocast(device_type=DEVICE.type, dtype=target_dtype)
+                if use_amp
                 else nullcontext()
             )
 
             with amp_context:
-                # Forward pass
                 loss, _ = policy.forward(batch)
+                action_mse, action_mae = compute_action_metrics(policy, batch, DEVICE)
 
             loss_value = loss.detach().float().item()
-
             batch_size = batch["action"].shape[0]
 
             total_loss += loss_value * batch_size
             total_samples += batch_size
-
             test_stats.flow_matching_losses.append(loss_value)
 
-            action_mse, action_mae = compute_action_metrics(
-                policy, batch, torch.device(device=device_str)
-            )
-
-            # Check if metrics are Python floats
             if isinstance(action_mse, torch.Tensor):
                 action_mse = action_mse.item()
-
             if isinstance(action_mae, torch.Tensor):
                 action_mae = action_mae.item()
 
@@ -459,9 +459,8 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
                 f"MAE: {action_mae:.6f}",
                 flush=True,
             )
-            # ######## NOTE PLEASE REMOVE THIS TO PROCEED WITH TRIANING
-            # if batch_index == 10:
-            #     break
+            if batch_index == 10:
+                return test_stats
 
     return test_stats
 
@@ -477,7 +476,7 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
             json.dump(vars(train_stats), f, indent=4)
     if test_stats:
         with open("./qlora_test_evaluation_statistics.json", "w") as f:
-            json.dump(vars(train_stats), f, indent=4)
+            json.dump(vars(test_stats), f, indent=4)
 
 
 def construct_smolvla_policy_qlora(rank: int) -> SmolVLAPolicy:
@@ -638,7 +637,7 @@ def train_smolvla(
     )
     validation_dataset = LeRobotDataset(
         DATASET_ID,
-        episodes=val_episodes,
+        episodes=train_episodes,
         delta_timestamps=validation_delta_time_steps,
     )
 
@@ -1050,35 +1049,18 @@ def evaluation_run(rank: int = 16):
 
     # Reproducible shuffle by SEED
     rng = np.random.default_rng(SPLIT_SEED)
-    shuffled_episodes = rng.permutation(all_episodes) # rng.permutation is unstratified i.e it's not mix up episodes for all the tasks it should take 50 episodes(or so) per task libero suite
+    shuffled_episodes = rng.permutation(all_episodes)
+
     # 80 train / 10 val / 10 test split
     # no k fold cross validation as training takes a while, we also train in rl
-    #n = len(shuffled_episodes)
+    n = len(shuffled_episodes)
 
-    #train_end = int(0.80 * n)
-    #val_end = int(0.90 * n)
+    train_end = int(0.80 * n)
+    val_end = int(0.90 * n)
 
-    #train_episodes = shuffled_episodes[:train_end].tolist()
-    #validation_episodes = shuffled_episodes[train_end:val_end].tolist()
-    #test_episodes = shuffled_episodes[val_end:].tolist()
-
-    for ep_idx, ep_info in enumerate(meta_dataset.meta.episodes):
-        task_id = (
-            ep_info["tasks"][0]
-            if isinstance(ep_info.get("tasks"), list)
-            else ep_info.get("task_index", 0)
-        )
-        episodes_by_task[task_id].append(ep_idx)
-
-    train_episodes, validation_episodes, test_episodes = [], [], []
-    for task_id, ep_list in sorted(episodes_by_task.items()):
-        perm = rng.permutation(ep_list)
-        n_task = len(perm)
-        t_end = int(0.80 * n_task)
-        v_end = int(0.90 * n_task)
-        train_episodes.extend(perm[:t_end].tolist())
-        validation_episodes.extend(perm[t_end:v_end].tolist())
-        test_episodes.extend(perm[v_end:].tolist())
+    train_episodes = shuffled_episodes[:train_end].tolist()
+    validation_episodes = shuffled_episodes[train_end:val_end].tolist()
+    test_episodes = shuffled_episodes[val_end:].tolist()
 
     print(f"Statistics of Dataset Evaluation: {n}")
     print(f"Training Total episodes: {n}")

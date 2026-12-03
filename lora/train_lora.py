@@ -96,7 +96,7 @@ def compute_action_metrics(policy, batch):
     This function runs periodically during training to measure
     how accurately the policy predicts robot actions.
     """
-
+    was_training = policy.training
     try:
         # Switch to infreence mode and clear queus
         policy.eval()
@@ -141,7 +141,7 @@ def compute_action_metrics(policy, batch):
 
     finally:
         # continue training
-        policy.train()
+        policy.train(was_training)
 
 
 def optimize_cuda_configuration():
@@ -173,7 +173,7 @@ def optimize_cuda_configuration():
     bf16_supported = torch.cuda.is_bf16_supported()
     print("BF16 Supported:", bf16_supported)
 
-    return torch.device("cuda")
+    return "cuda"
 
 
 @dataclass
@@ -220,6 +220,10 @@ def construct_smolvla_policy_lora(rank: int) -> SmolVLAPolicy:
         lora_dropout=LORA_DROPOUT,
         bias="none",
     )
+
+    # Pure LoRA only (in construct_smolvla_policy_lora)
+    for p in smolva_policy.parameters():
+        p.requires_grad = False
 
     smolva_policy.model.vlm_with_expert = get_peft_model(
         smolva_policy.model.vlm_with_expert, lora_config
@@ -326,7 +330,7 @@ def train_smolvla(
     )
 
     # Validation Dataloader
-    validation_meta_dataset = LeRobotDataset(DATASET_ID, episodes=train_episodes)
+    validation_meta_dataset = LeRobotDataset(DATASET_ID, episodes=val_episodes)
     # validation_delta_timestamps = build_delta_timestamps(
     #     policy.config, validation_meta_dataset.fps
     # )
@@ -448,8 +452,6 @@ def train_smolvla(
                     print("Cleanly exited after emergency checkpoint.", flush=True)
                     return training_stats
 
-                action_mse, action_mae = compute_action_metrics(policy, batch)
-
                 if opt_step % LOG_EVERY_STEPS == 0:
                     if DEVICE.type == "cuda":
                         peak_vram_gb = torch.cuda.max_memory_allocated(DEVICE) / (
@@ -481,7 +483,7 @@ def train_smolvla(
                     running_loss_count = 0
 
                 # TODO: aggregate these states in a graph and save to disk
-                if opt_step % 250 == 0:
+                if opt_step % ACTION_METRIC_LOSS_INTERVAL == 0:
                     """
                         Compare gt with actions taken
                         we only compare flow matching expert
@@ -493,7 +495,7 @@ def train_smolvla(
                     training_stats.action_mae_losses.append(action_mae)
                     training_stats.action_mse_losses.append(action_mse)
                     action_steps += 1
-                    training_stats.action_steps = action_steps
+                    training_stats.action_metric_count = action_steps
 
                     print(
                         f"Action MSE: {action_mse:.6f} | Action MAE: {action_mae:.6f}",
@@ -508,7 +510,6 @@ def train_smolvla(
                         validation_dataloader,
                         val_preprocessor,
                         device_str,
-                        num_workers,
                     )
                     training_stats.avg_val_losses.append(val_average_loss)
 
@@ -533,8 +534,6 @@ def validate_smolvla(
     validation_dataloader,
     validation_dataset_preprocessor,
     device_str: str,
-    device: str,
-    workers: int = 0,
 ) -> float:
     print("Validating Model", flush=True)
     DEVICE = torch.device(device=device_str)
@@ -717,19 +716,21 @@ def evaluation_run(rank: int = 16):
 
     smolvla: SmolVLAPolicy = construct_smolvla_policy_lora(rank=rank)
 
-    training_statistics: Evaluation_Statistics = train_smolvla(
-        policy=smolvla,
-        train_episodes=train_episodes,
-        val_episodes=validation_episodes,
-        num_workers=workers,
-        device_str=device_str,
-    )
-    test_statistics: Evaluation_Statistics = test_smolvla(
-        policy=smolvla,
-        episodes=test_episodes,
-        num_workers=workers,
-        device_str=device_str,
-    )
+    if not _STOP_REQUESTED:
+        training_statistics: Evaluation_Statistics = train_smolvla(
+            policy=smolvla,
+            train_episodes=train_episodes,
+            val_episodes=validation_episodes,
+            num_workers=workers,
+            device_str=device_str,
+        )
+    else:
+        test_statistics: Evaluation_Statistics = test_smolvla(
+            policy=smolvla,
+            episodes=test_episodes,
+            num_workers=workers,
+            device_str=device_str,
+        )
 
     dump_stats(train_stats=training_statistics, test_stats=test_statistics)
 

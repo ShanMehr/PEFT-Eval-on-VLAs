@@ -22,32 +22,34 @@ MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
 OUTPUT_DIR = Path("./outputs/smolvla_qlora_libero_train")
 
-BATCH_SIZE = 16
+
+# Paramters for Training
+BATCH_SIZE = 10  # set to a higher value like 15
 GRAD_ACCUM_STEPS = 4
-MAX_STEPS = 20
-LEARNING_RATE = 1e-4
-WARMUP_STEPS = 500
+MAX_STEPS = 200  # to a higher value like 5000 or 10000
+WARMUP_STEPS = 500  # NUMBER OF warmup steps for learning rate
 SPLIT_SEED = 43  # set to random number
-SAVE_EVERY_STEPS = 1000  # 2500 takes too long about 20 minutes
+SAVE_EVERY_STEPS = 500  # 2500 takes too long about 20 minutes
 LOG_EVERY_STEPS = 50
-ACTION_STEPS = 10
-
-DRY_RUN = "--dry-run" in sys.argv
-NO_RESUME = "--no-resume" in sys.argv
-EPISODES = [0, 1, 2, 3] if DRY_RUN else None
-
-if DRY_RUN:
-    OUTPUT_DIR = Path("./outputs/smolvla_qlora_dry_run")
-    BATCH_SIZE = 4
-    GRAD_ACCUM_STEPS = 2
-    MAX_STEPS = 20
-    WARMUP_STEPS = 5
-    SAVE_EVERY_STEPS = 20
-    LOG_EVERY_STEPS = 5
+VALIDATION_LOSS_INTERVAL = 2000  # how often to run validation
+ACTION_METRIC_LOSS_INTERVAL = (
+    250  # how often to log action chunk loss against ground truth
+)
+MAX_NUM_WORKERS = 2
+ACTION_CHUNK_SIZE = 50
 
 LORA_R = 16
 LORA_ALPHA = 32
 LORA_DROPOUT = 0.05
+LEARNING_RATE = 1e-4
+
+# Signal handling
+_STOP_REQUESTED = False
+
+
+DRY_RUN = "--dry-run" in sys.argv
+NO_RESUME = "--no-resume" in sys.argv
+# EPISODES = [0, 1, 2, 3] if DRY_RUN else None
 
 TRAINABLE_HEAD_PREFIXES = (
     "model.state_proj",
@@ -247,6 +249,10 @@ class Evaluation_Statistics:
     flow_matching_losses: list[float] = field(default_factory=list)
     scaled_losses: list[float] = field(default_factory=list)
     avg_val_losses: list[float] = field(default_factory=list)
+    router_losses: list[float] = field(default_factory=list)
+    z_losses: list[float] = field(default_factory=list)
+    spectral_loss: list[float] = field(default_factory=list)
+    balance_loss: list[float] = field(default_factory=list)
 
     # performance statistics
     peak_vram_gb: float = 0
@@ -329,38 +335,36 @@ def validate_smolvla(
     DEVICE = torch.device(device=device_str)
     policy.to(DEVICE)
     was_training = policy.training
-    policy.eval()
+    try:
+        policy.eval()
 
-    total_loss = 0.0
-    total_samples = 0
-    with torch.inference_mode():
-        for raw_batch in validation_dataloader:
-            batch = validation_dataset_preprocessor(raw_batch)
-            amp_context = (
-                torch.amp.autocast(
-                    device_type=device_str,
-                    dtype=torch.bfloat16,
+        total_loss = 0.0
+        total_samples = 0
+        with torch.inference_mode():
+            for raw_batch in validation_dataloader:
+                batch = validation_dataset_preprocessor(raw_batch)
+                amp_context = (
+                    torch.amp.autocast(
+                        device_type=device_str,
+                        dtype=torch.bfloat16,
+                    )
+                    if DEVICE.type == "cuda"
+                    else nullcontext()
                 )
-                if DEVICE.type == "cuda"
-                else nullcontext()
-            )
 
-            with amp_context:
-                loss, _ = policy.forward(batch)
-                # Weight batch loss by its number of samples
-                # Weight batch loss by its number of samples
-                batch_size = batch["action"].shape[0]
+                with amp_context:
+                    loss, _ = policy.forward(batch)
+                    # Weight batch loss by its number of samples
+                    # Weight batch loss by its number of samples
+                    batch_size = batch["action"].shape[0]
 
-                total_loss += loss.detach().float().item() * batch_size
-                total_samples += batch_size
+                    total_loss += loss.detach().float().item() * batch_size
+                    total_samples += batch_size
 
-            avg_val_loss = total_loss / max(1, total_samples)
-
-            return avg_val_loss
-    policy.train(was_training)
-    avg_validation_loss = total_loss / max(1, total_samples)
-
-    return avg_validation_loss
+        avg_validation_loss = total_loss / max(1, total_samples)
+        return avg_validation_loss
+    finally:
+        policy.train(was_training)
 
 
 def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
@@ -472,12 +476,10 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     test_stats: Contains the Testing Stats
     """
     if train_stats:
-        with open(
-            "./outputs/training/qlora_train_evaluation_statistics.json", "w"
-        ) as f:
+        with open("./outputs/training/lora_train_evaluation_statistics.json", "w") as f:
             json.dump(vars(train_stats), f, indent=4)
     if test_stats:
-        with open("./outputs/training/qlora_test_evaluation_statistics.json", "w") as f:
+        with open("./outputs/training/lora_test_evaluation_statistics.json", "w") as f:
             json.dump(vars(test_stats), f, indent=4)
 
 
@@ -508,7 +510,7 @@ def construct_smolvla_policy_qlora(rank: int) -> SmolVLAPolicy:
         policy.load_state_dict(head_state, strict=False)
     else:
         lora_config = LoraConfig(
-            r=LORA_R,
+            r=rank,
             lora_alpha=LORA_ALPHA,
             target_modules=[
                 "q_proj",
@@ -551,7 +553,7 @@ def train_smolvla(
     # handle hive signal, we only really care about training, cause that takes the longest
     register_signal_handlers()
     # only use 10 action steps of the action chunk, chunk size is typically 50
-    policy.config.n_action_steps = ACTION_STEPS
+    policy.config.n_action_steps = 10
 
     # resume from latest from output_{step_count}
     resume_dir = None if NO_RESUME else find_latest_checkpoint(OUTPUT_DIR)
@@ -635,11 +637,11 @@ def train_smolvla(
     # Load LIBERO dataset for training
     validation_metadata = LeRobotDataset(DATASET_ID, episodes=val_episodes)
     validation_delta_time_steps = build_delta_timestamps(
-        policy.config, train_metadata.fps
+        policy.config, validation_metadata.fps
     )
     validation_dataset = LeRobotDataset(
         DATASET_ID,
-        episodes=train_episodes,
+        episodes=val_episodes,
         delta_timestamps=validation_delta_time_steps,
     )
 
@@ -757,14 +759,16 @@ def train_smolvla(
                     running_loss_count = 0
 
                 # TODO: aggregate these states in a graph and save to disk
-                if opt_step % 250 == 0:
+                if opt_step % ACTION_METRIC_LOSS_INTERVAL == 0:
                     """
                         Compare gt with actions taken
                         we only compare flow matching expert
                         we pause executino and run inference on a batch once in a while
                     """
                     print("Computing Action Metrics")
-                    action_mse, action_mae = compute_action_metrics(policy, batch)
+                    action_mse, action_mae = compute_action_metrics(
+                        policy, batch, DEVICE
+                    )
 
                     # append losses to list of losses
                     training_stats.action_mae_losses.append(action_mae)
@@ -778,7 +782,7 @@ def train_smolvla(
                     )
 
                 # Store hte validation_loss for every 1000 steps
-                if opt_step % 1000 == 0:
+                if opt_step % VALIDATION_LOSS_INTERVAL == 0:
                     val_average_loss = validate_smolvla(
                         policy,
                         val_episodes,
@@ -821,221 +825,11 @@ def train_smolvla(
     return training_stats
 
 
-def train_smolvla_old():
-    assert torch.cuda.is_available(), "QLoRA training requires a CUDA GPU."
-    register_signal_handlers()
-    DEVICE = torch.device("cuda")
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
-    # resume from latest from output_{step_count}
-    resume_dir = None if NO_RESUME else find_latest_checkpoint(OUTPUT_DIR)
-    if resume_dir is not None:
-        print(f"Found checkpoint to recover: {resume_dir}", flush=True)
-
-    # Load pretrained base policy
-    print(f"Loading base policy: {MODEL_ID}", flush=True)
-    policy = SmolVLAPolicy.from_pretrained(MODEL_ID)
-    policy.config.n_action_steps = 10
-
-    # Load LIBERO dataset
-    temp_ds = LeRobotDataset(DATASET_ID, episodes=EPISODES)
-    delta_timestamps = build_delta_timestamps(policy.config, temp_ds.fps)
-    dataset = LeRobotDataset(
-        DATASET_ID, episodes=EPISODES, delta_timestamps=delta_timestamps
-    )
-
-    # Build preprocessor/postprocessor
-    preprocess, postprocess = make_pre_post_processors(
-        policy.config,
-        MODEL_ID,
-        dataset_stats=dataset.meta.stats,
-        preprocessor_overrides={"device_processor": {"device": str(DEVICE)}},
-    )
-
-    # Quantize to 4 bit
-    print("Quantizing backbone Linear layers to 4-bit NF4...", flush=True)
-    replace_linear_with_4bit(policy, skip_prefixes=TRAINABLE_HEAD_PREFIXES)
-
-    for param in policy.parameters():
-        param.requires_grad = False
-
-    if resume_dir is not None:
-        policy.model.vlm_with_expert = PeftModel.from_pretrained(
-            policy.model.vlm_with_expert,
-            resume_dir / "lora_adapter",
-            is_trainable=True,
-        )
-        head_state = torch.load(
-            resume_dir / "trainable_heads.pt", map_location="cpu", weights_only=True
-        )
-        policy.load_state_dict(head_state, strict=False)
-    else:
-        lora_config = LoraConfig(
-            r=LORA_R,
-            lora_alpha=LORA_ALPHA,
-            target_modules=[
-                "q_proj",
-                "k_proj",
-                "v_proj",
-                "o_proj",
-                "gate_proj",
-                "up_proj",
-                "down_proj",
-            ],
-            lora_dropout=LORA_DROPOUT,
-            bias="none",
-        )
-        policy.model.vlm_with_expert = get_peft_model(
-            policy.model.vlm_with_expert, lora_config
-        )
-
-    for name, param in policy.named_parameters():
-        if any(name.startswith(p) for p in TRAINABLE_HEAD_PREFIXES):
-            param.data = param.data.to(torch.bfloat16)
-            param.requires_grad = True
-
-    policy.to(DEVICE)
-    policy.model.vlm_with_expert.print_trainable_parameters()
-
-    trainable_params = [p for p in policy.parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(trainable_params, lr=LEARNING_RATE, weight_decay=1e-4)
-
-    def lr_lambda(step: int):
-        if step < WARMUP_STEPS:
-            return float(step + 1) / float(max(1, WARMUP_STEPS))
-        progress = float(step - WARMUP_STEPS) / float(max(1, MAX_STEPS - WARMUP_STEPS))
-        return max(0.1, 0.5 * (1.0 + math.cos(math.pi * progress)))
-
-    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
-
-    opt_step = 0
-    if resume_dir is not None:
-        # Not present in initial training run
-        state_file = resume_dir / "training_state.pt"
-        if state_file.exists():
-            train_state = torch.load(state_file, map_location="cpu", weights_only=False)
-            optimizer.load_state_dict(train_state["optimizer"])
-            scheduler.load_state_dict(train_state["scheduler"])
-            opt_step = train_state["opt_step"]
-            # store the rng state seed of the cuda gpu stochastic operations
-            torch.set_rng_state(train_state["cpu_rng_state"])
-
-            # dataloader has some rng, try to use that in training
-            if train_state.get("cuda_rng_state") is not None:
-                torch.cuda.set_rng_state(train_state["cuda_rng_state"])
-            print(f"Restored full state at step {opt_step}.", flush=True)
-        else:
-            # Sadly we got to work with limited information from previous script
-            # we do not have access to optimizer,schedule or training state
-            opt_step = int(resume_dir.name.split("_", 1)[1])
-            scheduler.last_epoch = opt_step
-            for param_group, lr in zip(optimizer.param_groups, scheduler.get_lr()):
-                param_group["lr"] = lr
-            print(
-                f"Recovered checkpoint with old method at step {opt_step} "
-                f"(LR={optimizer.param_groups[0]['lr']:.2e}, fresh optimizer state).",
-                flush=True,
-            )
-
-    dataloader = DataLoader(
-        dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=True,
-        num_workers=4,
-        pin_memory=True,
-        drop_last=True,
-    )
-
-    policy.train()
-    optimizer.zero_grad()
-    micro_step = 0
-    running_loss = 0.0
-    RENAME_MAP = {
-        "observation.images.image": "observation.images.camera1",
-        "observation.images.image2": "observation.images.camera2",
-    }
-
-    print(f"Starting QLoRA training from step {opt_step} to {MAX_STEPS}...", flush=True)
-    while opt_step < MAX_STEPS and not _STOP_REQUESTED:
-        for raw_batch in dataloader:
-            batch = preprocess(raw_batch)
-
-            for src_key, dst_key in RENAME_MAP.items():
-                if src_key in batch and dst_key not in batch:
-                    batch[dst_key] = batch[src_key]
-
-            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                # TODO: Keep track of this loss
-                loss, _ = policy.forward(batch)
-                scaled_loss = loss / GRAD_ACCUM_STEPS
-
-            scaled_loss.backward()
-            running_loss += loss.item()
-            micro_step += 1
-
-            if micro_step % GRAD_ACCUM_STEPS == 0:
-                torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=1.0)
-                optimizer.step()
-                scheduler.step()
-                optimizer.zero_grad()
-                opt_step += 1
-
-                if opt_step % LOG_EVERY_STEPS == 0:
-                    avg_loss = running_loss / (LOG_EVERY_STEPS * GRAD_ACCUM_STEPS)
-                    vram_gb = torch.cuda.max_memory_allocated(DEVICE) / (1024**3)
-                    print(
-                        f"Step {opt_step}/{MAX_STEPS} | "
-                        f"Flow-Matching Loss: {avg_loss:.4f} | "
-                        f"LR: {scheduler.get_last_lr()[0]:.2e} | "
-                        f"Peak VRAM: {vram_gb:.2f} GB",
-                        flush=True,
-                    )
-                    running_loss = 0.0
-
-                if opt_step % SAVE_EVERY_STEPS == 0:
-                    save_qlora_checkpoint(
-                        policy,
-                        preprocess,
-                        postprocess,
-                        OUTPUT_DIR / f"step_{opt_step}",
-                        optimizer=optimizer,
-                        scheduler=scheduler,
-                        opt_step=opt_step,
-                    )
-
-                # SIGTERM/SIGWARN before SIGKILL (interactive sessions)
-                if _STOP_REQUESTED:
-                    save_qlora_checkpoint(
-                        policy,
-                        preprocess,
-                        postprocess,
-                        OUTPUT_DIR / f"step_{opt_step}",
-                        optimizer=optimizer,
-                        scheduler=scheduler,
-                        opt_step=opt_step,
-                    )
-                    print("Cleanly exited after emergency checkpoint.", flush=True)
-                    return
-
-                if opt_step >= MAX_STEPS:
-                    break
-
-    save_qlora_checkpoint(
-        policy,
-        preprocess,
-        postprocess,
-        OUTPUT_DIR / "checkpoint_final",
-        optimizer=optimizer,
-        scheduler=scheduler,
-        opt_step=opt_step,
-    )
-
-
 def evaluation_run(rank: int = 16):
 
-    cpu_count = os.cpu_count() or 1
-    workers = cpu_count // 2
     Path("outputs/training").mkdir(parents=True, exist_ok=True)
+    cpu_count = os.cpu_count() or 1
+    workers = min(cpu_count // 2, MAX_NUM_WORKERS)
     device_str = (
         optimize_cuda_configuration()
         if torch.cuda.is_available()
@@ -1075,7 +869,7 @@ def evaluation_run(rank: int = 16):
     smolvla.to(device=DEVICE)
 
     training_statistics: Evaluation_Statistics = train_smolvla(
-        smolvla,
+        policy=smolvla,
         train_episodes=train_episodes,
         val_episodes=validation_episodes,
         num_workers=workers,

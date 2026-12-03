@@ -1,7 +1,11 @@
 import inspect
+import os
+import signal
+import sys
 import types
+import warnings
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import torch
@@ -9,27 +13,9 @@ import torch.nn.functional as F
 from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
 from lerobot.policies.factory import make_pre_post_processors
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+from peft import LoraConfig, get_peft_model
 from torch import Tensor, nn
 from torch.utils.data import DataLoader
-
-import json
-import math
-import os
-import signal
-import sys
-import warnings
-from contextlib import nullcontext
-from dataclasses import dataclass, field
-from pathlib import Path
-
-import numpy as np
-import torch
-from lerobot.datasets.lerobot_dataset import LeRobotDataset
-from lerobot.policies.factory import make_pre_post_processors
-from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
-from peft import LoraConfig, get_peft_model
-from torch.utils.data import DataLoader
-
 
 warnings.filterwarnings("ignore")
 os.environ["PYTHONWARNINGS"] = "ignore"
@@ -1164,7 +1150,7 @@ def train_phaselora_old():
 
 
 def evaluation_run(rank: int = 16):
-    # train_phaselora_old()
+    train_phaselora_old()
 
 
 def main():

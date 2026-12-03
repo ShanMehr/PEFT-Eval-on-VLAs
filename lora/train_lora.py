@@ -87,8 +87,6 @@ def compute_action_metrics(policy, batch):
     how accurately the policy predicts robot actions.
     """
 
-    mse_loss = None
-    mae_loss = None
     try:
         # Switch to infreence mode and clear queus
         policy.eval()

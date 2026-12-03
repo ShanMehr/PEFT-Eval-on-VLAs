@@ -472,10 +472,12 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     test_stats: Contains the Testing Stats
     """
     if train_stats:
-        with open("./qlora_train_evaluation_statistics.json", "w") as f:
+        with open(
+            "./outputs/training/qlora_train_evaluation_statistics.json", "w"
+        ) as f:
             json.dump(vars(train_stats), f, indent=4)
     if test_stats:
-        with open("./qlora_test_evaluation_statistics.json", "w") as f:
+        with open("./outputs/training/qlora_test_evaluation_statistics.json", "w") as f:
             json.dump(vars(test_stats), f, indent=4)
 
 
@@ -1033,7 +1035,7 @@ def evaluation_run(rank: int = 16):
 
     cpu_count = os.cpu_count() or 1
     workers = cpu_count // 2
-
+    Path("outputs/training").mkdir(parents=True, exist_ok=True)
     device_str = (
         optimize_cuda_configuration()
         if torch.cuda.is_available()
@@ -1072,19 +1074,17 @@ def evaluation_run(rank: int = 16):
     DEVICE = torch.device(device=device_str)
     smolvla.to(device=DEVICE)
 
-    # training_statistics: Evaluation_Statistics = train_smolvla(
-    #     smolvla,
-    #     train_episodes=train_episodes,
-    #     val_episodes=validation_episodes,
-    #     num_workers=workers,
-    #     device_str=device_str,
-    # )
+    training_statistics: Evaluation_Statistics = train_smolvla(
+        smolvla,
+        train_episodes=train_episodes,
+        val_episodes=validation_episodes,
+        num_workers=workers,
+        device_str=device_str,
+    )
     test_statistics: Evaluation_Statistics = test_smolvla(
         smolvla, episodes=test_episodes, num_workers=workers, device_str=device_str
     )
 
-    # test_statistics = None
-    training_statistics = None
     dump_stats(train_stats=training_statistics, test_stats=test_statistics)
 
 

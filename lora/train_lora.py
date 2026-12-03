@@ -532,8 +532,6 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
     total_mse = 0.0
     total_mae = 0.0
 
-    policy.eval()
-
     # Switch to infreence mode and clear queus
     policy.eval()
     policy.reset()
@@ -599,7 +597,7 @@ def test_smolvla(policy: SmolVLAPolicy, episodes, num_workers, device_str):
 
 
 def evaluation_run(rank: int = 16):
-
+    Path("outputs/training").mkdir(parents=True, exist_ok=True)
     cpu_count = os.cpu_count() or 1
     workers = cpu_count // 2
 
@@ -661,10 +659,12 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
     test_stats: Contains the Testing Stats
     """
     if train_stats:
-        with open("./qlora_train_evaluation_statistics.json", "w") as f:
+        with open(
+            "./outputs/training/qlora_train_evaluation_statistics.json", "w"
+        ) as f:
             json.dump(vars(train_stats), f, indent=4)
     if test_stats:
-        with open("./qlora_test_evaluation_statistics.json", "w") as f:
+        with open("./outputs/training/qlora_test_evaluation_statistics.json", "w") as f:
             json.dump(vars(test_stats), f, indent=4)
 
 

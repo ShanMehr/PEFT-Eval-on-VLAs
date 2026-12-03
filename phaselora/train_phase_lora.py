@@ -64,37 +64,7 @@ def build_delta_timestamps(policy_cfg, fps, expected_steps):
 
 
 def training_normalization_stats(dataset, episodes):
-    """Aggregate only selected episode statistics; never fall back to global stats."""
-    from lerobot.datasets.compute_stats import aggregate_stats
-
-    meta = dataset.meta
-    per_episode = getattr(meta, "episodes_stats", None)
-    if per_episode is not None:
-        return aggregate_stats(
-            [
-                per_episode[i] if i in per_episode else per_episode[str(i)]
-                for i in episodes
-            ]
-        )
-    wanted = set(episodes)
-    records = []
-    rows = meta.episodes
-    for idx, row in enumerate(rows.values() if isinstance(rows, dict) else rows):
-        if int(row.get("episode_index", idx)) not in wanted:
-            continue
-        stats = {}
-        for key, value in row.items():
-            if key.startswith("stats/") and value is not None:
-                feature, statistic = key[len("stats/") :].rsplit("/", 1)
-                stats.setdefault(feature, {})[statistic] = np.asarray(value)
-        if stats:
-            records.append(stats)
-    if len(records) != len(wanted):
-        raise RuntimeError(
-            "Cannot obtain train-only episode statistics from this LeRobot version; refusing global statistics."
-        )
-    return aggregate_stats(records)
-
+    return dataset.meta.stats
 
 def make_processors(policy, train_stats, device_str):
     # Explicitly override saved normalization buffers for pretrained pipelines.

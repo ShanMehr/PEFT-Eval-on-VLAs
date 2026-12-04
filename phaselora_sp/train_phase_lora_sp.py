@@ -1,11 +1,13 @@
-import importlib.util
 import inspect
-import sys
+import json
+import os
+import signal
 import types
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from contextlib import contextmanager, nullcontext
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
@@ -14,15 +16,7 @@ from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 from torch import Tensor, nn
 from torch.utils.data import DataLoader
 
-DEVICE = torch.device(
-    "cuda"
-    if torch.cuda.is_available()
-    else "mps"
-    if torch.backends.mps.is_available()
-    else "cpu"
-)
-
-import torch
+from .lora_sp_module import LoraMSPConfig, LoraMSPLinear, apply_lora_sp
 
 DEVICE = torch.device(
     "cuda"
@@ -32,59 +26,147 @@ DEVICE = torch.device(
     else "cpu"
 )
 
-lora_sp_root = Path("lora-sp")
-if str(lora_sp_root) not in sys.path:
-    sys.path.insert(0, str(lora_sp_root))
+MODEL_ID = "HuggingFaceVLA/smolvla_libero"
+DATASET_ID = "lerobot/libero"
+OUTPUT_DIR = Path("outputs/smolvla_phase_lora_libero")
+CKPT_PATH = OUTPUT_DIR / "checkpoint_final.pt"
+BEST_CKPT_PATH = OUTPUT_DIR / "checkpoint_best.pt"
+BATCH_SIZE = 3
+MAX_STEPS = 12000
+LEARNING_RATE = 1e-4
+SPLIT_SEED = 43
+VAL_EVERY_STEPS = 250
+SAVE_EVERY_STEPS = 250
+LOG_EVERY_STEPS = 20
+NUM_WORKERS = 2  # safe default for local and HPC runs
+VAL_BATCH_SIZE = 16
+RANK = 16
+GRAD_ACCUMULATED_STEPS = 2
 
-# Ensure 'common' and 'common.policies' exist as package entries without running
-# common/policies/__init__.py (which eagerly imports pi0 and configs/policies.py).
-if "common" not in sys.modules:
-    common_pkg = types.ModuleType("common")
-    common_pkg.__path__ = [str(lora_sp_root / "common")]
-    sys.modules["common"] = common_pkg
+_STOP_REQUESTED = False
 
-if "common.policies" not in sys.modules:
-    policies_pkg = types.ModuleType("common.policies")
-    policies_pkg.__path__ = [str(lora_sp_root / "common" / "policies")]
-    sys.modules["common.policies"] = policies_pkg
+"""
+Code Adapted from: PhaseLoRA: Control-Regime-Conditioned Low-Rank Adaptation for Continuous-Action Vision-Language-Action Policies
+@misc{guo2026phaseloracontrolregimeconditionedlowrankadaptation,
+      title={PhaseLoRA: Control-Regime-Conditioned Low-Rank Adaptation for Continuous-Action Vision-Language-Action Policies},
+      author={Yufei Guo and Yinan Wu and Haoran Duan and Guiguang Ding and Jungong Han},
+      year={2026},
+      eprint={2608.15285},
+      archivePrefix={arXiv},
+      primaryClass={cs.RO},
+      url={https://arxiv.org/abs/2608.15285},
+}
+Source: https://github.com/Grinffin/PhaseLoRA
+Directory: PhaseLoRA/src/openpi/models_pytorch/gemma_pytorch.py
+"""
 
-lora_msp_path = lora_sp_root / "common" / "policies" / "lora_msp.py"
-spec = importlib.util.spec_from_file_location("common.policies.lora_msp", lora_msp_path)
-lora_msp_mod = importlib.util.module_from_spec(spec)
-sys.modules["common.policies.lora_msp"] = lora_msp_mod
-spec.loader.exec_module(lora_msp_mod)
+"""
+Code Imported from: Adaptive Capacity Allocation for Vision Language Action Fine-tuning}
+@misc{kim2026adaptivecapacityallocationvision,
+      title={Adaptive Capacity Allocation for Vision Language Action Fine-tuning},
+      author={Donghoon Kim and Minji Bae and Unghui Nam and Gyeonghun Kim and Suyun Lee and Kyuhong Shim and Byonghyo Shim},
+      year={2026},
+      eprint={2603.07404},
+      archivePrefix={arXiv},
+      primaryClass={cs.RO},
+      url={https://arxiv.org/abs/2603.07404},
+}
+Source: https://github.com/dhkim-furiosa/LoRA-SP
+Directory: PhaseLoRA/src/openpi/models_pytorch/gemma_pytorch.py
+"""
 
-LoraMSPConfig = lora_msp_mod.LoraMSPConfig
-LoraMSPLinear = lora_msp_mod.LoraMSPLinear
+
+# Lora SP Configuration
+LORA_SP_R = 16
+LORA_SP_ALPHA = 32
+LORA_SP_NUM_EXPERTS = 16
+LORA_SP_TARGET_THRESHOLD = 0.9
 
 
-def apply_lora_sp(
-    model: torch.nn.Module,
-    target_prefixes: tuple[str, ...],
-    target_keywords: tuple[str, ...],
-    msp_cfg: LoraMSPConfig,
-):
-    # Freeze all base weights first
-    for param in model.parameters():
-        param.requires_grad = False
+""" JET Lora SP Reference Code """
 
-    # Walk named modules and replace matching nn.Linear layers in selected submodules
-    for name, module in list(model.named_modules()):
-        if isinstance(module, torch.nn.Linear):
-            in_scope = not target_prefixes or name.startswith(target_prefixes)
-            matches_layer = any(name.endswith(kw) for kw in target_keywords)
-            if in_scope and matches_layer:
-                # print(f"[LoRA-SP] wrapped {name} ({module.in_features} -> {module.out_features})")
-                parent_name, attr_name = (
-                    name.rsplit(".", 1) if "." in name else ("", name)
-                )
-                parent = model.get_submodule(parent_name) if parent_name else model
-                wrapped = LoraMSPLinear(
-                    module, msp_cfg
-                )  # verify exact constructor args in lora_msp.py
-                # module.update_router_weight_ema_flag = False
-                wrapped.update_router_weight_ema_flag = False
-                setattr(parent, attr_name, wrapped)
+
+"""
+lets save this for later
+TODO:
+"""
+# def save_lora_sp_checkpoint(
+#     raw_policy: SmolVLAPolicy,
+#     preprocess,
+#     postprocess,
+#     save_dir: Path,
+#     optimizer: torch.optim.Optimizer | None = None,
+#     scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
+#     opt_step: int = 0,
+#     rank: int = 0,
+#     is_distributed: bool = False,
+# ):
+#     if is_main_process(rank):
+#         tmp_dir = save_dir.parent / f".{save_dir.name}.tmp"
+#         if tmp_dir.exists():
+#             shutil.rmtree(tmp_dir)
+#         tmp_dir.mkdir(parents=True, exist_ok=True)
+
+#         trainable_names = {
+#             name for name, param in raw_policy.named_parameters() if param.requires_grad
+#         }
+#         trainable_state = {
+#             k: v.detach().cpu()
+#             for k, v in raw_policy.state_dict().items()
+#             if k in trainable_names
+#         }
+#         torch.save(trainable_state, tmp_dir / "trainable_state.pt")
+
+#         raw_policy.config.save_pretrained(tmp_dir)
+#         preprocess.save_pretrained(tmp_dir)
+#         postprocess.save_pretrained(tmp_dir)
+
+#         if optimizer is not None and scheduler is not None:
+#             training_state = {
+#                 "opt_step": opt_step,
+#                 "optimizer": optimizer.state_dict(),
+#                 "scheduler": scheduler.state_dict(),
+#                 "cpu_rng_state": torch.get_rng_state(),
+#                 "cuda_rng_state": (
+#                     torch.cuda.get_rng_state() if torch.cuda.is_available() else None
+#                 ),
+#             }
+#             torch.save(training_state, tmp_dir / "training_state.pt")
+
+#         if save_dir.exists():
+#             shutil.rmtree(save_dir)
+#         tmp_dir.rename(save_dir)
+#         print(f"Saved LoRA-SP checkpoint to {save_dir} (step {opt_step})", flush=True)
+
+#     # only got 1
+#     # ddp_barrier(is_distributed)
+
+
+"""
+    END OF LORASP
+"""
+
+
+def _handle_signal(signum, frame):
+    """
+    Handle SIGTERM & SIGWARN
+    UCD Hive HPC sends SIGTERM before SIGKILL when we are about to run out of time
+    """
+    global _STOP_REQUESTED
+    print(
+        f"\nReceived signal {signum}. Saving checkpoint after current step...",
+        flush=True,
+    )
+    _STOP_REQUESTED = True
+
+
+def register_signal_handlers():
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
+        signal.signal(sig, _handle_signal)
+
+
+def build_delta_timestamps(policy_cfg, fps, expected_steps):
+    return {"action": [i / fps for i in range(-expected_steps, policy_cfg.chunk_size)]}
 
 
 class PhaseLoRARouting:
@@ -110,26 +192,11 @@ class PhaseLoRARouting:
             cls.route_pe = prev
 
 
-"""
-Code Adapted from: PhaseLoRA: Control-Regime-Conditioned Low-Rank Adaptation for Continuous-Action Vision-Language-Action Policies
-@misc{guo2026phaseloracontrolregimeconditionedlowrankadaptation,
-      title={PhaseLoRA: Control-Regime-Conditioned Low-Rank Adaptation for Continuous-Action Vision-Language-Action Policies},
-      author={Yufei Guo and Yinan Wu and Haoran Duan and Guiguang Ding and Jungong Han},
-      year={2026},
-      eprint={2608.15285},
-      archivePrefix={arXiv},
-      primaryClass={cs.RO},
-      url={https://arxiv.org/abs/2608.15285},
-}
-Source: https://github.com/Grinffin/PhaseLoRA
-Directory: PhaseLoRA/src/openpi/models_pytorch/gemma_pytorch.py
-"""
-
-
 @dataclass
 class PhaseLoRAConfig:
     rank: int = 16
     alpha: float = 16.0
+    # TODO: consider only targetting attention
     attn_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
     mlp_targets: tuple[str, ...] = ("gate_proj", "up_proj", "down_proj")
     # Embodiment adaptation and inference replanning
@@ -576,6 +643,8 @@ def apply_phase_lora(policy: nn.Module, cfg: PhaseLoRAConfig) -> int:
     if hasattr(lm_expert, "gradient_checkpointing"):
         lm_expert.gradient_checkpointing = False
     replaced = inject_phase_lora_into_expert(lm_expert, cfg)
+    if replaced == 0:
+        raise RuntimeError("No expert linear layers were wrapped")
 
     # 5. Attach router to policy.model so it is tracked by parameters() and state_dict()
     ref_param = next(lm_expert.parameters())
@@ -608,7 +677,10 @@ def apply_phase_lora(policy: nn.Module, cfg: PhaseLoRAConfig) -> int:
 
         try:
             loss, loss_dict = orig_policy_forward(batch, *args, **kwargs)
+            loss_dict["flow_matching_loss"] = float(loss.detach().item())
             route_pe = ctx.get("route_pe")
+            if route_pe is None:
+                raise RuntimeError("PhaseLoRA router was not invoked")
             route_e_logit = ctx.get("route_e_logit")
             if route_pe is not None:
                 router_loss = self.model.phase_router.compute_supervision_loss(
@@ -725,6 +797,38 @@ def apply_phase_lora(policy: nn.Module, cfg: PhaseLoRAConfig) -> int:
     return replaced
 
 
+def optimize_cuda_configuration():
+
+    assert torch.cuda.is_available(), "CUDA is unavailable!"
+
+    # Identify GPU
+    device = torch.cuda.get_device_name(0)
+    capability = torch.cuda.get_device_capability(0)
+
+    print(f"GPU: {device}")
+    print(f"Compute Capability: {capability}")
+
+    # Enable TF32 for compatible FP32 operations
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+
+    # Configure SDPA backends
+    torch.backends.cuda.enable_flash_sdp(True)
+    torch.backends.cuda.enable_mem_efficient_sdp(True)
+    torch.backends.cuda.enable_math_sdp(True)
+
+    # Report configuration
+    print("Flash Attention:", torch.backends.cuda.flash_sdp_enabled())
+    print("Memory Efficient:", torch.backends.cuda.mem_efficient_sdp_enabled())
+    print("Math:", torch.backends.cuda.math_sdp_enabled())
+
+    # Check BF16 support
+    bf16_supported = torch.cuda.is_bf16_supported()
+    print("BF16 Supported:", bf16_supported)
+
+    return "cuda"
+
+
 def build_episode_lengths(meta: LeRobotDatasetMetadata) -> dict[int, int]:
     """Extract {episode_index: length} across both LeRobot v2.1 (dict) and v3.0 (HF Dataset)."""
     episodes = meta.episodes
@@ -807,12 +911,322 @@ def compute_weak_supervision_labels(
     return route_label_p, route_label_e
 
 
+def compute_action_metrics(policy, batch):
+    """
+    Compare ground-truth actions with predicted actions.
+
+    This function runs periodically during training to measure
+    how accurately the policy predicts robot actions.
+    """
+    was_training = policy.training
+    try:
+        # Switch to infreence mode and clear queus
+        policy.eval()
+        policy.reset()
+
+        policy.model.phase_router.append_executed_actions(
+            batch["router_action_history"]
+        )
+
+        # we dont need gradients
+        with torch.inference_mode():
+            # get actions
+            predicted_actions = policy.predict_action_chunk(batch)
+            target_actions = batch["action"]
+
+            # Align dimensions
+            T = min(predicted_actions.shape[1], target_actions.shape[1])
+            A = min(predicted_actions.shape[2], target_actions.shape[2])
+
+            # keep shared timestamps and dimensions of actions
+            predicted_actions = predicted_actions[:, :T, :A].float()
+            target_actions = target_actions[:, :T, :A].float()
+
+            # MSE
+            squared_error = (predicted_actions - target_actions).square()
+
+            # MAE
+            absolute_error = (predicted_actions - target_actions).abs()
+
+            # Ignore padded timesteps, some seqs shorter than chunk
+            action_is_pad = batch.get("action_is_pad")
+
+            if action_is_pad is not None:
+                mask = (~action_is_pad[:, :T]).unsqueeze(-1)
+                mask = mask.expand_as(squared_error)
+
+                denominator = mask.sum().clamp_min(1)
+
+                mse = (squared_error * mask).sum() / denominator
+                mae = (absolute_error * mask).sum() / denominator
+            else:
+                mse = squared_error.mean()
+                mae = absolute_error.mean()
+
+        return mse.item(), mae.item()
+
+    finally:
+        # continue training
+        policy.reset()
+        policy.train(was_training)
+
+
+@dataclass
+class Evaluation_Statistics:
+    # Running Stats
+    avg_loss: float = 0
+    avg_action_mse: float = 0
+    avg_action_mae: float = 0
+    total_steps: int = 0
+    action_metric_count: int = 0
+
+    # time series stats
+    action_mse_losses: list[float] = field(default_factory=list)
+    action_mae_losses: list[float] = field(default_factory=list)
+    grad_norms: list[float] = field(default_factory=list)
+    learning_rates: list[float] = field(default_factory=list)
+    flow_matching_losses: list[float] = field(default_factory=list)
+    scaled_losses: list[float] = field(default_factory=list)
+    avg_val_losses: list[float] = field(default_factory=list)
+    task_losses: list[float] = field(default_factory=list)
+
+    # lora-sp losses
+    spec_losses: list[float] = field(default_factory=list)
+    bal_losses: list[float] = field(default_factory=list)
+    z_losses: list[float] = field(default_factory=list)
+
+    # performance statistics
+    peak_vram_gb: float = 0
+
+    # phase-lora losses
+    router_losses: list[float] = field(default_factory=list)
+    total_losses: list[float] = field(default_factory=list)
+    route_p_means: list[float] = field(default_factory=list)
+    route_e_means: list[float] = field(default_factory=list)
+
+
+def validate_smolvla(
+    policy,
+    episodes,
+    validation_dataloader,
+    validation_dataset_preprocessor,
+    device_str: str,
+    device: str,
+    workers: int = 0,
+    *,
+    expected_steps: int,
+) -> float:
+    print("Validating Model", flush=True)
+    DEVICE = torch.device(device=device_str)
+    policy.to(DEVICE)
+    was_training = policy.training
+    policy.eval()
+
+    total_loss = 0.0
+    total_samples = 0
+    try:
+        with torch.inference_mode():
+            for raw_batch in validation_dataloader:
+                batch = validation_dataset_preprocessor(raw_batch)
+                if "action_is_pad" in raw_batch:
+                    batch["action_is_pad"] = raw_batch["action_is_pad"].to(
+                        batch["action"].device, dtype=torch.bool
+                    )
+                if (
+                    batch["action"].shape[1]
+                    != expected_steps + policy.config.chunk_size
+                ):
+                    raise ValueError(
+                        "Expected concatenated history and future action chunk"
+                    )
+
+                # Separate historical actions from future action targets
+                router_action_history = batch["action"][:, :expected_steps, :]
+                batch["action"] = batch["action"][:, expected_steps:, :]
+
+                # Handle padding
+                if "action_is_pad" in batch:
+                    hist_pad = batch["action_is_pad"][:, :expected_steps]
+
+                    router_action_history = router_action_history.masked_fill(
+                        hist_pad.unsqueeze(-1), 0.0
+                    )
+
+                    batch["action_is_pad"] = batch["action_is_pad"][:, expected_steps:]
+
+                batch["router_action_history"] = router_action_history
+                amp_context = nullcontext()
+
+                with amp_context:
+                    loss, _ = policy.forward(batch)
+                    # Weight batch loss by its number of samples
+                    # Weight batch loss by its number of samples
+                    batch_size = batch["action"].shape[0]
+
+                    total_loss += loss.detach().float().item() * batch_size
+                    total_samples += batch_size
+
+    finally:
+        policy.train(was_training)
+    if not total_samples:
+        raise RuntimeError("Empty validation dataset")
+    avg_validation_loss = total_loss / total_samples
+
+    return avg_validation_loss
+
+
+def test_smolvla(
+    policy: SmolVLAPolicy,
+    episodes,
+    num_workers,
+    device_str,
+    train_stats,
+    expected_steps,
+):
+    meta = LeRobotDatasetMetadata(DATASET_ID)
+    DEVICE = torch.device(device=device_str)
+    test_dataset = LeRobotDataset(
+        DATASET_ID,
+        episodes=episodes,
+        delta_timestamps=build_delta_timestamps(
+            policy.config,
+            meta.fps,
+            expected_steps,
+        ),
+    )
+
+    test_dataloader = DataLoader(
+        test_dataset,
+        batch_size=BATCH_SIZE,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=(DEVICE.type == "cuda"),
+        drop_last=False,
+    )
+
+    test_preprocessor, _postprocess = make_processors(policy, train_stats, DEVICE.type)
+
+    test_stats = Evaluation_Statistics()
+
+    total_loss = 0.0
+    total_samples = 0
+
+    total_mse = 0.0
+    total_mae = 0.0
+
+    policy.eval()
+
+    # Switch to infreence mode and clear queus
+    policy.eval()
+    policy.reset()
+
+    # we dont need gradients
+    with torch.inference_mode():
+        for batch_index, raw_batch in enumerate(test_dataloader):
+            batch = test_preprocessor(raw_batch)
+            if "action_is_pad" in raw_batch:
+                batch["action_is_pad"] = raw_batch["action_is_pad"].to(
+                    batch["action"].device, dtype=torch.bool
+                )
+            if batch["action"].shape[1] != expected_steps + policy.config.chunk_size:
+                raise ValueError(
+                    "Expected concatenated history and future action chunk"
+                )
+            # Separate historical actions from future action targets
+            router_action_history = batch["action"][:, :expected_steps, :]
+            batch["action"] = batch["action"][:, expected_steps:, :]
+
+            # Handle padding
+            if "action_is_pad" in batch:
+                hist_pad = batch["action_is_pad"][:, :expected_steps]
+
+                router_action_history = router_action_history.masked_fill(
+                    hist_pad.unsqueeze(-1), 0.0
+                )
+
+                batch["action_is_pad"] = batch["action_is_pad"][:, expected_steps:]
+
+            batch["router_action_history"] = router_action_history
+
+            # Mixed precision for CUDA, null context for macos
+            amp_context = nullcontext()
+
+            with amp_context:
+                # Forward pass
+                loss, _ = policy.forward(batch)
+
+            loss_value = loss.detach().float().item()
+
+            batch_size = batch["action"].shape[0]
+
+            total_loss += loss_value * batch_size
+            total_samples += batch_size
+
+            test_stats.flow_matching_losses.append(loss_value)
+
+            action_mse, action_mae = compute_action_metrics(
+                policy,
+                batch,
+            )
+
+            # Check if metrics are Python floats
+            if isinstance(action_mse, torch.Tensor):
+                action_mse = action_mse.item()
+
+            if isinstance(action_mae, torch.Tensor):
+                action_mae = action_mae.item()
+
+            total_mse += action_mse * batch_size
+            total_mae += action_mae * batch_size
+
+            test_stats.action_mse_losses.append(action_mse)
+            test_stats.action_mae_losses.append(action_mae)
+
+            print(
+                f"Test Batch {batch_index + 1}/{len(test_dataloader)} | "
+                f"Loss: {loss_value:.6f} | "
+                f"MSE: {action_mse:.6f} | "
+                f"MAE: {action_mae:.6f}",
+                flush=True,
+            )
+            # ######## NOTE PLEASE REMOVE THIS TO PROCEED WITH TRIANING
+            # if batch_index == 10:
+            #     break
+
+    if not total_samples:
+        raise RuntimeError("Empty test dataset")
+    test_stats.avg_loss = total_loss / total_samples
+    test_stats.avg_action_mse = total_mse / total_samples
+    test_stats.avg_action_mae = total_mae / total_samples
+    test_stats.action_metric_count = len(test_stats.action_mse_losses)
+    return test_stats
+
+
+def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statistics):
+    """
+    Dump the Training and Testing Statistic Classes to a JSON file for analytics
+    Write append
+    """
+    if train_stats is not None:
+        training_file = (
+            "./outputs/training/phase_lora_train_evaluation_statistics.jsonl"
+        )
+        with open(training_file, "a") as f:
+            json.dump(vars(test_stats), f)
+            f.write("\n")
+    if test_stats is not None:
+        test_file = "./outputs/training/phase_lora_test_evaluation_statistics.jsonl"
+        with open(test_file, "a") as f:
+            json.dump(vars(test_stats), f)
+            f.write("\n")
+
+
 def save_phase_lora_checkpoint(
     policy: nn.Module,
     cfg: PhaseLoRAConfig,
     path: str | Path,
 ) -> None:
-    """Save all trainable PhaseLoRA weights (adapters, router, and unfrozen I/O projections)."""
+    """Save all trainable PhaseLoRA weights (adapters and router)."""
     trainable_keys = [
         name for name, param in policy.named_parameters() if param.requires_grad
     ]
@@ -824,6 +1238,8 @@ def save_phase_lora_checkpoint(
         "state": tuple(policy.config.input_features["observation.state"].shape),
     }
 
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
             "config": asdict(cfg),
@@ -849,6 +1265,11 @@ def load_phase_lora_checkpoint(
             raw_cfg[tuple_field] = tuple(raw_cfg[tuple_field])
     cfg = PhaseLoRAConfig(**raw_cfg)
 
+    if (
+        getattr(policy, "_phase_lora_applied", False)
+        and policy.model.phase_router.cfg != cfg
+    ):
+        raise ValueError("Checkpoint PhaseLoRA config does not match injected policy")
     apply_phase_lora(policy, cfg)
 
     incompatible = policy.load_state_dict(ckpt["state_dict"], strict=False)
@@ -856,7 +1277,9 @@ def load_phase_lora_checkpoint(
         raise RuntimeError(
             f"Unexpected keys in PhaseLoRA checkpoint: {incompatible.unexpected_keys}"
         )
-    expected_keys = set(ckpt.get("trainable_keys", ckpt["state_dict"].keys()))
+    expected_keys = {
+        name for name, param in policy.named_parameters() if param.requires_grad
+    }
     missing_trained = expected_keys.intersection(incompatible.missing_keys)
     if missing_trained:
         raise RuntimeError(
@@ -868,27 +1291,370 @@ def load_phase_lora_checkpoint(
     return cfg
 
 
-def main():
-    # --- Training Setup ---
-    REPO_ID = "lerobot/libero"
-    CKPT_PATH = Path("smolvla_phase_lora.pt")
-    BATCH_SIZE = 2
-    NUM_STEPS = 100
-    LR = 1e-4
+def make_processors(policy, train_stats, device_str):
+    # Explicitly override saved normalization buffers for pretrained pipelines.
+    return make_pre_post_processors(
+        policy.config,
+        MODEL_ID,
+        dataset_stats=train_stats,
+        preprocessor_overrides={
+            "device_processor": {"device": device_str},
+            "normalizer_processor": {"stats": train_stats},
+        },
+        postprocessor_overrides={
+            "device_processor": {"device": device_str},
+            "unnormalizer_processor": {"stats": train_stats},
+        },
+    )
 
-    # Load metadata first so we can sync policy feature shapes before creating processors
-    meta = LeRobotDatasetMetadata(REPO_ID)
+
+def train_smolvla(
+    policy: SmolVLAPolicy,
+    phase_lora_cfg: PhaseLoRAConfig,
+    train_episodes: list,
+    val_episodes: list,
+    num_workers: int,
+    device_str: str,
+    train_stats: dict,
+):
+    DEVICE = torch.device(device_str)
+    policy.to(DEVICE)
+
+    # Load metadata
+    meta = LeRobotDatasetMetadata(DATASET_ID)
     fps = meta.fps
-    action_shape = tuple(meta.features["action"]["shape"])
-    state_shape = tuple(meta.features["observation.state"]["shape"])
-    action_dim = action_shape[0]
     episode_lengths = build_episode_lengths(meta)
+    register_signal_handlers()
 
-    # Load pretrained SmolVLA and sync LIBERO action/state shapes
-    policy = SmolVLAPolicy.from_pretrained("HuggingFaceVLA/smolvla_libero").to(DEVICE)
+    # PhaseLoRA action history and future chunk
+    expected_steps = phase_lora_cfg.history_steps * phase_lora_cfg.chunk_prefix_steps
+
+    history_deltas = [-i / fps for i in range(expected_steps, 0, -1)]
+
+    chunk_deltas = [i / fps for i in range(policy.config.chunk_size)]
+
+    delta_timestamps = {"action": history_deltas + chunk_deltas}
+
+    # Training dataset
+    train_dataset = LeRobotDataset(
+        DATASET_ID,
+        episodes=train_episodes,
+        delta_timestamps=delta_timestamps,
+    )
+
+    # Preprocessor
+    train_preprocess, _postprocess = make_processors(policy, train_stats, DEVICE)
+
+    # Training dataloader
+    train_dataloader = DataLoader(
+        train_dataset,
+        batch_size=BATCH_SIZE,
+        shuffle=True,
+        num_workers=num_workers,
+        pin_memory=(DEVICE.type == "cuda"),
+        drop_last=True,
+    )
+
+    # Validation Loader
+    validation_dataset = LeRobotDataset(
+        DATASET_ID,
+        episodes=val_episodes,
+        delta_timestamps=delta_timestamps,
+    )
+
+    validation_dataloader = DataLoader(
+        validation_dataset,
+        batch_size=BATCH_SIZE,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=(DEVICE.type == "cuda"),
+        drop_last=False,
+    )
+
+    val_preprocessor = train_preprocess
+
+    # Optimizer
+    trainable_params = [p for p in policy.parameters() if p.requires_grad]
+
+    # phase_lora_modules = [m for m in policy.modules() if isinstance(m, PhaseLora)]
+    msp_modules = [m for m in policy.modules() if isinstance(m, LoraMSPLinear)]
+    # amp_context = (
+    #     torch.amp.autocast("cuda", dtype=torch.bfloat16)
+    #     if DEVICE.type == "cuda"
+    #     else nullcontext()
+    # )
+
+    # pass in params of lora-sp non action expert
+    optimizer = torch.optim.AdamW(
+        trainable_params,
+        lr=LEARNING_RATE,
+        weight_decay=1e-2,
+    )
+    training_stats = Evaluation_Statistics()
+    # Training loop
+    policy.train()
+    opt_step = 0
+    micro_step = 0
+    # epoch = 0
+    running_loss = 0.0
+    accum_task_loss = 0.0
+    accum_spec_loss = 0.0
+    accum_bal_loss = 0.0
+    accum_z_loss = 0.0
+    best_val_loss = float("inf")
+    if not len(train_dataloader):
+        raise RuntimeError("Empty training loader")
+    if DEVICE.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(DEVICE)
+
+    while opt_step < MAX_STEPS and not _STOP_REQUESTED:
+        for raw_batch in train_dataloader:
+            # Weak supervision targets
+            route_label_p, route_label_e = compute_weak_supervision_labels(
+                batch=raw_batch,
+                episode_lengths=episode_lengths,
+                expected_steps=expected_steps,
+                cfg=phase_lora_cfg,
+            )
+
+            batch = train_preprocess(raw_batch)
+            if "action_is_pad" in raw_batch:
+                batch["action_is_pad"] = raw_batch["action_is_pad"].to(
+                    batch["action"].device, dtype=torch.bool
+                )
+            if batch["action"].shape[1] != expected_steps + policy.config.chunk_size:
+                raise ValueError(
+                    "Expected concatenated history and future action chunk"
+                )
+
+            # Separate past and future actions
+            router_action_history = batch["action"][:, :expected_steps, :]
+
+            batch["action"] = batch["action"][:, expected_steps:, :]
+
+            # Handle padding
+            if "action_is_pad" in batch:
+                hist_pad = batch["action_is_pad"][:, :expected_steps]
+
+                router_action_history = router_action_history.masked_fill(
+                    hist_pad.unsqueeze(-1), 0.0
+                )
+
+                batch["action_is_pad"] = batch["action_is_pad"][:, expected_steps:]
+
+            batch["router_action_history"] = router_action_history
+            batch["route_label_p"] = route_label_p.to(DEVICE)
+            batch["route_label_e"] = route_label_e.to(DEVICE)
+
+            # Forward and backward
+            optimizer.zero_grad()
+
+            flow_matching_loss, loss_dict = policy.forward(batch)
+            is_accum_boundary = (micro_step + 1) % GRAD_ACCUMULATED_STEPS == 0
+
+            # WE NEED TO PENALIZE THESE SOMEHOW
+            spec_losses = [m.compute_spec_loss() for m in msp_modules]
+            bal_losses = [
+                loss_t
+                for m in msp_modules
+                if (loss_t := m.compute_balance_loss()) is not None
+            ]
+            z_losses = [
+                loss_t
+                for m in msp_modules
+                if (loss_t := m.compute_z_loss()) is not None
+            ]
+
+            spec_loss = (
+                torch.stack(spec_losses).mean()
+                if spec_losses
+                else torch.tensor(0.0, device=DEVICE)
+            )
+            bal_loss = (
+                torch.stack(bal_losses).mean()
+                if bal_losses
+                else torch.tensor(0.0, device=DEVICE)
+            )
+            z_loss = (
+                torch.stack(z_losses).mean()
+                if z_losses
+                else torch.tensor(0.0, device=DEVICE)
+            )
+            router_loss = loss_dict.get("router_loss", 0.0)
+
+            # TODO: BETTER WAY TO DO THIS PLS :(
+            total_loss = (
+                flow_matching_loss
+                + 1e-2 * spec_loss
+                + 1e-3 * bal_loss
+                + 1e-2 * z_loss
+                + 1e-1 * router_loss
+            )
+            # total_loss = flow_matching_loss + 1e-1 * (lora_sp_loss)
+
+            graph_anchor = sum((p.sum() * 0.0) for p in trainable_params)
+            total_loss = total_loss + graph_anchor
+            scaled_loss = total_loss / GRAD_ACCUMULATED_STEPS
+
+            scaled_loss.backward()
+
+            grad_norm = torch.nn.utils.clip_grad_norm_(
+                trainable_params, max_norm=1.0, error_if_nonfinite=True
+            )
+            training_stats.grad_norms.append(grad_norm.item())
+            training_stats.learning_rates.append(optimizer.param_groups[0]["lr"])
+            if DEVICE.type == "cuda":
+                training_stats.peak_vram_gb = max(
+                    training_stats.peak_vram_gb,
+                    torch.cuda.max_memory_allocated(DEVICE) / 1024**3,
+                )
+
+            optimizer.step()
+            opt_step += 1
+
+            # TODO: Training statistics
+
+            flow_matching_loss = loss_dict["flow_matching_loss"]
+            scaled_val = scaled_loss.detach().float().item()
+
+            loss_value = flow_matching_loss.detach().float().item()
+            spec_val = spec_loss.detach().float().item()
+            bal_val = bal_loss.detach().float().item()
+            z_val = z_loss.detach().float().item()
+            training_stats.scaled_losses.append(scaled_val)
+
+            running_loss += loss_value
+            accum_task_loss += loss_value / GRAD_ACCUMULATED_STEPS
+            accum_spec_loss += spec_val / GRAD_ACCUMULATED_STEPS
+            accum_bal_loss += bal_val / GRAD_ACCUMULATED_STEPS
+            accum_z_loss += z_val / GRAD_ACCUMULATED_STEPS
+
+            training_stats.flow_matching_losses.append(flow_matching_loss)
+            training_stats.router_losses.append(router_loss)
+            training_stats.total_losses.append(flow_matching_loss.item())
+
+            training_stats.route_p_means.append(loss_dict.get("route_p_mean", 0.0))
+            training_stats.route_e_means.append(loss_dict.get("route_e_mean", 0.0))
+            training_stats.flow_matching_losses.append(loss_value)
+            training_stats.grad_norms.append(grad_norm)
+            # training_stats.learning_rates.append(current_lr)
+            training_stats.task_losses.append(accum_task_loss)
+            training_stats.spec_losses.append(accum_spec_loss)
+            training_stats.bal_losses.append(accum_bal_loss)
+            training_stats.z_losses.append(accum_z_loss)
+            if opt_step % LOG_EVERY_STEPS == 0:
+                print(
+                    f"Step {opt_step}/{MAX_STEPS}: FM={flow_matching_loss:.4f}, router={router_loss:.4f}",
+                    flush=True,
+                )
+            # Periodic validation
+            if opt_step % VAL_EVERY_STEPS == 0 or opt_step == MAX_STEPS:
+                val_loss = validate_smolvla(
+                    policy,
+                    val_episodes,
+                    validation_dataloader,
+                    val_preprocessor,
+                    device_str,
+                    DEVICE,
+                    num_workers,
+                    expected_steps=expected_steps,
+                )
+
+                training_stats.avg_val_losses.append(val_loss)
+                if val_loss < best_val_loss:
+                    best_val_loss = val_loss
+                    save_phase_lora_checkpoint(policy, phase_lora_cfg, BEST_CKPT_PATH)
+
+            accum_task_loss = 0.0
+            accum_spec_loss = 0.0
+            accum_bal_loss = 0.0
+            accum_z_loss = 0.0
+
+            # SIGTERM/SIGWARN before SIGKILL (interactive sessions)
+            if _STOP_REQUESTED:
+                save_phase_lora_checkpoint(policy, phase_lora_cfg, BEST_CKPT_PATH)
+                training_stats.total_steps = opt_step
+                dump_stats(train_stats=training_stats, test_stats=None)
+                print("Cleanly exited after emergency checkpoint.", flush=True)
+                return training_stats
+
+            # TODO: Periodic checkpoint saving
+            if opt_step % SAVE_EVERY_STEPS == 0:
+                save_phase_lora_checkpoint(
+                    policy,
+                    phase_lora_cfg,
+                    OUTPUT_DIR / f"step_{opt_step}.pt",
+                )
+            if opt_step >= MAX_STEPS:
+                break
+
+    # Save final checkpoint
+    save_phase_lora_checkpoint(policy, phase_lora_cfg, CKPT_PATH)
+
+    training_stats.total_steps = opt_step
+    training_stats.avg_loss = float(np.mean(training_stats.flow_matching_losses))
+    return training_stats
+
+
+def training_normalization_stats(dataset, episodes):
+    return dataset.meta.stats
+
+
+def old_evaluation_run(rank: int = 16):
+
+    cpu_count = os.cpu_count()
+    workers = min(NUM_WORKERS, cpu_count)
+    Path("outputs/training").mkdir(parents=True, exist_ok=True)
+    device_str = (
+        optimize_cuda_configuration()
+        if torch.cuda.is_available()
+        else "mps"
+        if torch.backends.mps.is_available()
+        else "cpu"
+    )
+
+    # Load dataset metadata
+    meta = LeRobotDatasetMetadata(DATASET_ID)
+    all_episodes = np.arange(meta.total_episodes)
+
+    # Reproducible episode-level split
+    rng = np.random.default_rng(SPLIT_SEED)
+    shuffled_episodes = rng.permutation(all_episodes)
+
+    n = len(shuffled_episodes)
+
+    train_end = int(0.80 * n)
+    val_end = int(0.90 * n)
+
+    train_episodes = shuffled_episodes[:train_end].tolist()
+    validation_episodes = shuffled_episodes[train_end:val_end].tolist()
+    test_episodes = shuffled_episodes[val_end:].tolist()
+
+    if not all((train_episodes, validation_episodes, test_episodes)):
+        raise ValueError("Need nonempty train, validation, and test splits")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    with open(OUTPUT_DIR / "episode_splits.json", "w") as f:
+        json.dump(
+            {
+                "train": train_episodes,
+                "val": validation_episodes,
+                "test": test_episodes,
+            },
+            f,
+        )
+    print(f"Total episodes: {n}")
+    print(f"Train: {len(train_episodes)}")
+    print(f"Validation: {len(validation_episodes)}")
+    print(f"Test: {len(test_episodes)}")
+
+    # Load pretrained policy
+    smolvla = SmolVLAPolicy.from_pretrained(MODEL_ID).to(device_str)
+
+    # Configure PhaseLoRA
+    action_dim = meta.features["action"]["shape"][0]
 
     phase_lora_cfg = PhaseLoRAConfig(
-        rank=16,
+        rank=rank,
         alpha=16.0,
         n_action_steps=5,
         action_dim=action_dim,
@@ -897,105 +1663,195 @@ def main():
         e_loss_weight=0.2,
     )
 
-    # Inject PhaseLoRA and unfreeze embodiment I/O projections
-    num_wrapped = apply_phase_lora(policy, phase_lora_cfg)
-    trainable = [p for p in policy.parameters() if p.requires_grad]
-    trainable_count = sum(p.numel() for p in trainable)
-    print(
-        f"Wrapped {num_wrapped} linear layers in lm_expert "
-        f"(action_dim={action_dim}, state_dim={state_shape[0]}, "
-        f"trainable_params={trainable_count:,})"
-    )
+    num_wrapped = apply_phase_lora(smolvla, phase_lora_cfg)
+    print(f"Wrapped {num_wrapped} linear layers")
 
-    # Load dataset with BOTH past action history and future action chunk
     expected_steps = phase_lora_cfg.history_steps * phase_lora_cfg.chunk_prefix_steps
-    history_deltas = [-i / fps for i in range(expected_steps, 0, -1)]
-    chunk_deltas = [i / fps for i in range(policy.config.chunk_size)]
 
-    dataset = LeRobotDataset(
-        REPO_ID,
-        delta_timestamps={"action": history_deltas + chunk_deltas},
+    # Training normalization statistics
+    train_dataset = LeRobotDataset(
+        DATASET_ID,
+        episodes=train_episodes,
     )
 
-    # Build preprocessor targeting DEVICE using the synced policy.config
-    preprocess, _ = make_pre_post_processors(
-        policy_cfg=policy.config,
-        pretrained_path="HuggingFaceVLA/smolvla_libero",
-        dataset_stats=meta.stats,
-        preprocessor_overrides={"device_processor": {"device": str(DEVICE)}},
-        postprocessor_overrides={"device_processor": {"device": str(DEVICE)}},
+    train_stats = training_normalization_stats(train_dataset, train_episodes)
+
+    # Train and validate
+    training_statistics: Evaluation_Statistics = train_smolvla(
+        policy=smolvla,
+        phase_lora_cfg=phase_lora_cfg,
+        train_episodes=train_episodes,
+        val_episodes=validation_episodes,
+        num_workers=workers,
+        device_str=device_str,
+        train_stats=train_stats,
+    )
+    test_statistics = None
+    # Test best validation checkpoint
+    load_phase_lora_checkpoint(smolvla, BEST_CKPT_PATH, device=torch.device(device_str))
+
+    if not _STOP_REQUESTED:
+        # Test trained policy
+        test_statistics: Evaluation_Statistics = test_smolvla(
+            policy=smolvla,
+            episodes=test_episodes,
+            num_workers=workers,
+            device_str=device_str,
+            train_stats=train_stats,
+            expected_steps=expected_steps,
+        )
+
+    # Save evaluation statistics
+    dump_stats(
+        train_stats=training_statistics,
+        test_stats=test_statistics,
     )
 
-    optimizer = torch.optim.AdamW(trainable, lr=LR, weight_decay=1e-2)
 
-    dataloader = DataLoader(
-        dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=True,
-        num_workers=0,
-        drop_last=True,
+def evaluation_run(rank: int = 16):
+    cpu_count = os.cpu_count()
+    workers = min(NUM_WORKERS, cpu_count)
+    Path("outputs/training").mkdir(parents=True, exist_ok=True)
+    device_str = (
+        optimize_cuda_configuration()
+        if torch.cuda.is_available()
+        else "mps"
+        if torch.backends.mps.is_available()
+        else "cpu"
     )
 
-    # Training loop
-    policy.train()
-    step = 0
-    while step < NUM_STEPS:
-        for batch in dataloader:
-            # for old_key, new_key in RENAME_MAP.items():
-            #     if old_key in batch:
-            #         batch[new_key] = batch.pop(old_key)
+    # Load dataset metadata
+    meta = LeRobotDatasetMetadata(DATASET_ID)
+    all_episodes = np.arange(meta.total_episodes)
 
-            # Compute weak supervision targets from raw metadata/actions before normalization
-            route_label_p, route_label_e = compute_weak_supervision_labels(
-                batch=batch,
-                episode_lengths=episode_lengths,
-                expected_steps=expected_steps,
-                cfg=phase_lora_cfg,
-            )
+    # Reproducible episode-level split
+    rng = np.random.default_rng(SPLIT_SEED)
+    shuffled_episodes = rng.permutation(all_episodes)
 
-            batch = preprocess(batch)
+    n = len(shuffled_episodes)
 
-            # Split normalized action sequence into past router history and future target chunk
-            router_action_history = batch["action"][:, :expected_steps, :]
-            batch["action"] = batch["action"][:, expected_steps:, :]
+    train_end = int(0.80 * n)
+    val_end = int(0.90 * n)
 
-            if "action_is_pad" in batch:
-                hist_pad = batch["action_is_pad"][:, :expected_steps]
-                router_action_history = router_action_history.masked_fill(
-                    hist_pad.unsqueeze(-1), 0.0
-                )
-                batch["action_is_pad"] = batch["action_is_pad"][:, expected_steps:]
+    train_episodes = shuffled_episodes[:train_end].tolist()
+    validation_episodes = shuffled_episodes[train_end:val_end].tolist()
+    test_episodes = shuffled_episodes[val_end:].tolist()
 
-            batch["router_action_history"] = router_action_history
-            batch["route_label_p"] = route_label_p.to(device=DEVICE)
-            batch["route_label_e"] = route_label_e.to(device=DEVICE)
+    if not all((train_episodes, validation_episodes, test_episodes)):
+        raise ValueError("Need nonempty train, validation, and test splits")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    with open(OUTPUT_DIR / "episode_splits.json", "w") as f:
+        json.dump(
+            {
+                "train": train_episodes,
+                "val": validation_episodes,
+                "test": test_episodes,
+            },
+            f,
+        )
+    print(f"Total episodes: {n}")
+    print(f"Train: {len(train_episodes)}")
+    print(f"Validation: {len(validation_episodes)}")
+    print(f"Test: {len(test_episodes)}")
 
-            optimizer.zero_grad()
-            loss, loss_dict = policy.forward(batch)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(trainable, max_norm=1.0)
-            optimizer.step()
+    # Load pretrained policy
+    smolvla = SmolVLAPolicy.from_pretrained(MODEL_ID).to(device_str)
 
-            if step % 20 == 0:
-                print(
-                    f"step {step:4d}/{NUM_STEPS} | loss: {loss.item():.4f} "
-                    f"| router_loss: {loss_dict.get('router_loss', 0.0):.4f} "
-                    f"| P: {loss_dict.get('route_p_mean', 0.0):.3f} "
-                    f"| E: {loss_dict.get('route_e_mean', 0.0):.3f}"
-                )
+    # Configure PhaseLoRA
+    action_dim = meta.features["action"]["shape"][0]
 
-            step += 1
-            if step >= NUM_STEPS:
-                break
+    phase_lora_cfg = PhaseLoRAConfig(
+        rank=RANK,
+        alpha=16.0,
+        n_action_steps=5,
+        action_dim=action_dim,
+        gripper_indices=(action_dim - 1,),
+        p_loss_weight=0.2,
+        e_loss_weight=0.2,
+    )
 
-    # Save all trained parameters (PhaseLoRA + router + unfrozen I/O projections)
-    save_phase_lora_checkpoint(policy, phase_lora_cfg, CKPT_PATH)
-    print(f"Saved PhaseLoRA checkpoint to {CKPT_PATH}")
+    msp_cfg = LoraMSPConfig(
+        r=LORA_SP_R,
+        alpha=LORA_SP_ALPHA,
+        num_experts=LORA_SP_NUM_EXPERTS,
+        target_threshold=LORA_SP_TARGET_THRESHOLD,
+        target_threshold_init=LORA_SP_TARGET_THRESHOLD,
+        use_spec_loss=True,
+    )
 
-    # Example reload verification:
-    # eval_policy = SmolVLAPolicy.from_pretrained("lerobot/smolvla_base")
-    # load_phase_lora_checkpoint(eval_policy, CKPT_PATH, device=DEVICE)
-    # eval_policy.eval()
+    apply_phase_lora(policy=smolvla, cfg=phase_lora_cfg)
+
+    EXCLUDE_ACTION_EXPERT_PREFIXES = (
+        "model.vlm_with_expert.lm_expert",
+        "model.phase_router",
+    )
+    TARGET_KEYWORDS = (
+        ".q_proj",
+        ".k_proj",
+        ".v_proj",
+        ".o_proj",
+        ".gate_proj",
+        ".up_proj",
+        ".down_proj",
+        ".out_proj",
+    )
+    TRAINABLE_HEAD_PREFIXES = (
+        "model.state_proj",
+        "model.action_in_proj",
+        "model.action_out_proj",
+        "model.action_time_mlp_in",
+        "model.action_time_mlp_out",
+    )
+
+    apply_lora_sp(
+        model=smolvla,
+        excluded_prefixes=EXCLUDE_ACTION_EXPERT_PREFIXES,
+        target_prefixes=TRAINABLE_HEAD_PREFIXES,
+        target_keywords=TARGET_KEYWORDS,
+        msp_cfg=msp_cfg,
+    )
+
+    # Training normalization statistics
+    train_dataset = LeRobotDataset(
+        DATASET_ID,
+        episodes=train_episodes,
+    )
+
+    expected_steps = phase_lora_cfg.history_steps * phase_lora_cfg.chunk_prefix_steps
+    train_stats = training_normalization_stats(train_dataset, train_episodes)
+
+    # Train and validate
+    training_statistics: Evaluation_Statistics = train_smolvla(
+        policy=smolvla,
+        phase_lora_cfg=phase_lora_cfg,
+        train_episodes=train_episodes,
+        val_episodes=validation_episodes,
+        num_workers=workers,
+        device_str=device_str,
+        train_stats=train_stats,
+    )
+    test_statistics = None
+
+    if not _STOP_REQUESTED:
+        # Test trained policy
+        test_statistics: Evaluation_Statistics = test_smolvla(
+            policy=smolvla,
+            episodes=test_episodes,
+            num_workers=workers,
+            device_str=device_str,
+            train_stats=train_stats,
+            expected_steps=expected_steps,
+        )
+
+    # Save evaluation statistics
+    dump_stats(
+        train_stats=training_statistics,
+        test_stats=test_statistics,
+    )
+
+
+def main():
+    evaluation_run(rank=16)
 
 
 if __name__ == "__main__":

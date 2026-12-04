@@ -938,12 +938,13 @@ def find_latest_checkpoint(output_dir: Path) -> Path | None:
             except ValueError:
                 # not the one we are looking for
                 continue
-        if not candidates:
-            return None
 
-        candidate_rankings = max(candidates, key=lambda x: x[0])
-        recent_candidate_step_number: int = candidate_rankings[1]
-        return recent_candidate_step_number
+    if not candidates:
+        return None
+
+    candidate_rankings = max(candidates, key=lambda x: x[0])
+    recent_candidate_step_number: int = candidate_rankings[1]
+    return recent_candidate_step_number
 
 
 @dataclass
@@ -1305,6 +1306,66 @@ def load_phase_lora_checkpoint(
     return cfg
 
 
+def resume_phase_lora_training(
+    policy: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    checkpoint_dir: str | Path,
+    device: torch.device,
+    scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
+) -> dict:
+    """Restore PhaseLoRA weights, optimizer, scheduler, counters, stats, and RNG states."""
+    checkpoint_dir = Path(checkpoint_dir)
+
+    # Restore model weights from checkpoint we found
+    load_phase_lora_checkpoint(policy, checkpoint_dir, device=device)
+
+    # Restore training state (weights_only=False needed for numpy_rng_state / stats dicts)
+    state_path = checkpoint_dir / "training_state.pt"
+    if not state_path.exists():
+        raise FileNotFoundError(f"No training_state.pt found in {checkpoint_dir}")
+
+    state = torch.load(state_path, map_location="cpu", weights_only=False)
+
+    optimizer.load_state_dict(state["optimizer"])
+    if scheduler is not None and state.get("scheduler") is not None:
+        scheduler.load_state_dict(state["scheduler"])
+
+    # Restore RNG states
+    if state.get("cpu_rng_state") is not None:
+        torch.set_rng_state(state["cpu_rng_state"])
+    if torch.cuda.is_available() and state.get("cuda_rng_state") is not None:
+        torch.cuda.set_rng_state(state["cuda_rng_state"])
+    if state.get("numpy_rng_state") is not None:
+        np.random.set_state(state["numpy_rng_state"])
+
+    # fetch training stats
+    raw_stats = state.get("training_stats")
+    training_stats = (
+        Evaluation_Statistics(**raw_stats)
+        if raw_stats is not None
+        else Evaluation_Statistics()
+    )
+
+    # get opt step within range of MAX_STEPS
+    opt_step = int(state.get("opt_step", 0))
+    # Align micro_step to opt_step so we start fresh on a clean grad accumulation boundary
+    micro_step = opt_step * GRAD_ACCUM_STEPS
+    best_val_loss = float(state.get("best_val_loss", float("inf")))
+
+    print(
+        f"Resumed training from {checkpoint_dir} "
+        f"(opt_step={opt_step}, best_val_loss={best_val_loss:.4f})",
+        flush=True,
+    )
+    return (
+        opt_step,
+        micro_step,
+        best_val_loss,
+        training_stats,
+        training_stats.action_metric_count,
+    )
+
+
 def train_smolvla(
     policy: SmolVLAPolicy,
     phase_lora_cfg: PhaseLoRAConfig,
@@ -1313,6 +1374,7 @@ def train_smolvla(
     num_workers: int,
     device_str: str,
     train_stats: dict,
+    resume_path: str | Path,
 ):
     DEVICE = torch.device(device_str)
     policy.to(DEVICE)
@@ -1392,7 +1454,22 @@ def train_smolvla(
     micro_step = 0
     best_val_loss = float("inf")
     action_steps = 0
+    if resume_path is not None:
+        (
+            opt_step,
+            micro_step,
+            best_val_loss,
+            training_stats,
+            action_steps,
+        ) = resume_phase_lora_training(
+            policy=policy,
+            optimizer=optimizer,
+            checkpoint_dir=resume_path,
+            device=DEVICE,
+        )
 
+    if DEVICE.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(DEVICE)
     while opt_step < MAX_STEPS and not _STOP_REQUESTED:
         for raw_batch in train_dataloader:
             route_label_p, route_label_e = compute_weak_supervision_labels(
@@ -1401,7 +1478,6 @@ def train_smolvla(
                 expected_steps=expected_steps,
                 cfg=phase_lora_cfg,
             )
-
             batch = train_preprocess(raw_batch)
             if "action_is_pad" in raw_batch:
                 batch["action_is_pad"] = raw_batch["action_is_pad"].to(
@@ -1581,40 +1657,50 @@ def evaluation_run(rank: int = 16):
         else "cpu"
     )
     DEVICE = torch.device(device=device_str)
-
-    # Load dataset metadata
     meta = LeRobotDatasetMetadata(DATASET_ID)
-    all_episodes = np.arange(meta.total_episodes)
 
-    # Reproducible episode-level split
-    rng = np.random.default_rng(SPLIT_SEED)
-    shuffled_episodes = rng.permutation(all_episodes)
-
-    n = len(shuffled_episodes)
-
-    train_end = int(0.80 * n)
-    val_end = int(0.90 * n)
-
-    train_episodes = shuffled_episodes[:train_end].tolist()
-    validation_episodes = shuffled_episodes[train_end:val_end].tolist()
-    test_episodes = shuffled_episodes[val_end:].tolist()
-
-    if not all((train_episodes, validation_episodes, test_episodes)):
-        raise ValueError("Need nonempty train, validation, and test splits")
+    # Resumeabiltiy Code, get the old episodes
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    with open(OUTPUT_DIR / "episode_splits.json", "w") as f:
-        json.dump(
-            {
-                "train": train_episodes,
-                "val": validation_episodes,
-                "test": test_episodes,
-            },
-            f,
-        )
-    print(f"Total episodes: {n}")
-    print(f"Train: {len(train_episodes)}")
-    print(f"Validation: {len(validation_episodes)}")
-    print(f"Test: {len(test_episodes)}")
+    splits_path = OUTPUT_DIR / "episode_splits.json"
+    if splits_path.exists():
+        with open(splits_path) as f:
+            splits = json.load(f)
+        train_episodes = splits["train"]
+        validation_episodes = splits["val"]
+        test_episodes = splits["test"]
+    else:
+        # Load dataset metadata
+        all_episodes = np.arange(meta.total_episodes)
+
+        # Reproducible episode-level split
+        rng = np.random.default_rng(SPLIT_SEED)
+        shuffled_episodes = rng.permutation(all_episodes)
+
+        n = len(shuffled_episodes)
+
+        train_end = int(0.80 * n)
+        val_end = int(0.90 * n)
+
+        train_episodes = shuffled_episodes[:train_end].tolist()
+        validation_episodes = shuffled_episodes[train_end:val_end].tolist()
+        test_episodes = shuffled_episodes[val_end:].tolist()
+
+        if not all((train_episodes, validation_episodes, test_episodes)):
+            raise ValueError("Need nonempty train, validation, and test splits")
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        with open(OUTPUT_DIR / "episode_splits.json", "w") as f:
+            json.dump(
+                {
+                    "train": train_episodes,
+                    "val": validation_episodes,
+                    "test": test_episodes,
+                },
+                f,
+            )
+        print(f"Total episodes: {n}")
+        print(f"Train: {len(train_episodes)}")
+        print(f"Validation: {len(validation_episodes)}")
+        print(f"Test: {len(test_episodes)}")
 
     # Load pretrained policy
     smolvla = SmolVLAPolicy.from_pretrained(MODEL_ID).to(DEVICE.type)
@@ -1646,6 +1732,7 @@ def evaluation_run(rank: int = 16):
     train_stats = training_normalization_stats(train_dataset, train_episodes)
 
     # Train and validate
+    latest_checkpoint = find_latest_checkpoint(OUTPUT_DIR)
     training_statistics: Evaluation_Statistics = train_smolvla(
         policy=smolvla,
         phase_lora_cfg=phase_lora_cfg,
@@ -1654,6 +1741,7 @@ def evaluation_run(rank: int = 16):
         num_workers=workers,
         device_str=DEVICE.type,
         train_stats=train_stats,
+        resume_path=latest_checkpoint,
     )
     test_statistics = None
     # Test best validation checkpoint

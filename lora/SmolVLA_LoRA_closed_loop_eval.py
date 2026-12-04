@@ -7,6 +7,14 @@ import platform
 import random
 from pathlib import Path
 
+import numpy as np
+import torch
+from lerobot.envs.factory import make_env, make_env_pre_post_processors
+from lerobot.policies.factory import make_pre_post_processors
+from lerobot.policies.smolvla.configuration_smolvla import SmolVLAConfig
+from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+from lerobot.scripts.lerobot_eval import eval_policy_all
+
 if platform.system() != "Darwin":
     os.environ.setdefault("MUJOCO_GL", "egl")
 

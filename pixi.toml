@@ -48,6 +48,7 @@ train_lorasp = "python3 -m peft_lora_sp_smolvla."
 
 # Reinforcement-Learning-Environment
 lora_simul = "python3 -m lora.SmolVLA_LoRA_closed_loop_eval"
+lora_simul_pixi = "python3 -m lora.lora_simul_pixi"
 phase_lora_simul = "python3 -m phaselora.phase_lora_simul"
 
 # --- CUDA Feature ---

@@ -4,13 +4,13 @@ import argparse
 import fcntl
 import hashlib
 import inspect
-import math
-import signal
-import tempfile
 import json
+import math
 import os
 import platform
 import random
+import signal
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
@@ -286,22 +286,22 @@ STOP = False
 def request_stop(signum, frame):
     global STOP
     STOP = True
-    print(f'Signal {signum}: stop after current task if time permits', flush=True)
+    print(f"Signal {signum}: stop after current task if time permits", flush=True)
 
 
 def encode(obj):
     if isinstance(obj, Path):
         return str(obj)
-    if hasattr(obj, 'tolist'):
+    if hasattr(obj, "tolist"):
         return obj.tolist()
-    raise TypeError(f'Cannot serialize {type(obj)}')
+    raise TypeError(f"Cannot serialize {type(obj)}")
 
 
 def atomic_json(path, data):
     # Same-directory temporary file and atomic rename; never expose partial JSON.
-    fd, tmp = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
+    fd, tmp = tempfile.mkstemp(prefix="." + path.name + ".", dir=path.parent)
     try:
-        with os.fdopen(fd, 'w') as f:
+        with os.fdopen(fd, "w") as f:
             json.dump(data, f, indent=2, default=encode, allow_nan=False)
             f.flush()
             os.fsync(f.fileno())
@@ -318,62 +318,85 @@ def atomic_json(path, data):
 
 def checkpoint_digest(checkpoint):
     h = hashlib.sha256()
-    for path in sorted(checkpoint.rglob('*')):
+    for path in sorted(checkpoint.rglob("*")):
         if not path.is_file():
             continue
-        h.update(str(path.relative_to(checkpoint)).encode() + b'\0')
-        with path.open('rb') as f:
-            for chunk in iter(lambda: f.read(1024 * 1024), b''):
+        h.update(str(path.relative_to(checkpoint)).encode() + b"\0")
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
                 h.update(chunk)
     return h.hexdigest()
 
 
 def aggregate(results):
-    rows = [r['overall'] for r in results]
-    n = sum(r['n_episodes'] for r in rows)
-    successes = sum(sum(bool(e['success']) for e in r['soft_success']['tasks'][0]['episodes'])
-                    for r in results)
+    rows = [r["overall"] for r in results]
+    n = sum(r["n_episodes"] for r in rows)
+    successes = sum(
+        sum(bool(e["success"]) for e in r["soft_success"]["tasks"][0]["episodes"])
+        for r in results
+    )
     if not n:
-        return {'n_episodes': 0, 'n_success': 0, 'pc_success': None, 'pc_soft_success': None, 'pc_ssr': None}
+        return {
+            "n_episodes": 0,
+            "n_success": 0,
+            "pc_success": None,
+            "pc_soft_success": None,
+            "pc_ssr": None,
+        }
     p = successes / n
     z = 1.959963984540054
-    d = 1 + z*z/n
-    center = (p + z*z/(2*n))/d
-    half = z*math.sqrt(p*(1-p)/n + z*z/(4*n*n))/d
-    result = dict(n_episodes=n, n_success=successes, pc_success=100*p,
-                  pc_success_ci95=[100*max(0, center-half), 100*min(1, center+half)])
-    for key in ('avg_sum_reward', 'avg_max_reward', 'pc_soft_success'):
-        result[key] = sum(r[key]*r['n_episodes'] for r in rows)/n
-    result['pc_ssr'] = result['pc_soft_success']
-    result['eval_s'] = sum(r['eval_s'] for r in rows)
-    result['eval_ep_s'] = result['eval_s']/n
-    for key in ('video_paths', 'predicted_video_paths'):
+    d = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / d
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    result = dict(
+        n_episodes=n,
+        n_success=successes,
+        pc_success=100 * p,
+        pc_success_ci95=[100 * max(0, center - half), 100 * min(1, center + half)],
+    )
+    for key in ("avg_sum_reward", "avg_max_reward", "pc_soft_success"):
+        result[key] = sum(r[key] * r["n_episodes"] for r in rows) / n
+    result["pc_ssr"] = result["pc_soft_success"]
+    result["eval_s"] = sum(r["eval_s"] for r in rows)
+    result["eval_ep_s"] = result["eval_s"] / n
+    for key in ("video_paths", "predicted_video_paths"):
         result[key] = [v for r in rows for v in r.get(key, [])]
     return result
 
 
 def save_progress(out, manifest, completed):
-    keys = [tuple(k) for k in manifest['tasks']]
+    keys = [tuple(k) for k in manifest["tasks"]]
     results = [completed[k] for k in keys if k in completed]
-    info = {'evaluation_config': manifest, 'complete': len(results) == len(keys),
-            'completed_tasks': len(results), 'total_tasks': len(keys),
-            'pending_tasks': [list(k) for k in keys if k not in completed],
-            'ssr_definition': 'Mean fraction of BDDL goal predicates satisfied after the final policy action, multiplied by 100.',
-            'per_task': [t for r in results for t in r['per_task']],
-            'per_group': {suite: aggregate([completed[k] for k in keys if k[0] == suite and k in completed])
-                          for suite in dict.fromkeys(k[0] for k in keys)},
-            'overall': aggregate(results)}
-    info['soft_success'] = {
-        'definition': 'final-state fraction of satisfied conjunctive BDDL goal predicates',
-        'pc_ssr': info['overall']['pc_ssr'],
-        'pc_success': info['overall']['pc_success'],
-        'n_episodes': info['overall']['n_episodes'],
-        'tasks': [t for r in results for t in r['soft_success']['tasks']],
+    info = {
+        "evaluation_config": manifest,
+        "complete": len(results) == len(keys),
+        "completed_tasks": len(results),
+        "total_tasks": len(keys),
+        "pending_tasks": [list(k) for k in keys if k not in completed],
+        "ssr_definition": "Mean fraction of BDDL goal predicates satisfied after the final policy action, multiplied by 100.",
+        "per_task": [t for r in results for t in r["per_task"]],
+        "per_group": {
+            suite: aggregate(
+                [completed[k] for k in keys if k[0] == suite and k in completed]
+            )
+            for suite in dict.fromkeys(k[0] for k in keys)
+        },
+        "overall": aggregate(results),
     }
-    atomic_json(out / 'evaluation_progress.json', info)
-    if info['complete']:
-        atomic_json(out / 'eval_info.json', info)
-    print(f"Progress: {len(results)}/{len(keys)} tasks; {info['overall']['n_episodes']} episodes", flush=True)
+    info["soft_success"] = {
+        "definition": "final-state fraction of satisfied conjunctive BDDL goal predicates",
+        "pc_ssr": info["overall"]["pc_ssr"],
+        "pc_success": info["overall"]["pc_success"],
+        "n_episodes": info["overall"]["n_episodes"],
+        "tasks": [t for r in results for t in r["soft_success"]["tasks"]],
+    }
+    atomic_json(out / "evaluation_progress.json", info)
+    if info["complete"]:
+        atomic_json(out / "eval_info.json", info)
+    print(
+        f"Progress: {len(results)}/{len(keys)} tasks; {info['overall']['n_episodes']} episodes",
+        flush=True,
+    )
     return info
 
 
@@ -478,62 +501,100 @@ def main():
         postprocessor_overrides=post_overrides,
     )
 
-    suites = [x.strip() for x in args.task.split(',')]
-    if len(set(suites)) != len(suites) or any(x not in ('libero_spatial', 'libero_object', 'libero_goal', 'libero_10') for x in suites):
-        p.error('Use unique supported LIBERO suites')
-    task_keys = [(suite, tid) for suite in suites for tid in (range(10) if ids is None else ids)]
-    out = (args.output_dir or Path('eval_logs') / checkpoint.parent.name / checkpoint.name / args.task).resolve()
+    suites = [x.strip() for x in args.task.split(",")]
+    if len(set(suites)) != len(suites) or any(
+        x not in ("libero_spatial", "libero_object", "libero_goal", "libero_10")
+        for x in suites
+    ):
+        p.error("Use unique supported LIBERO suites")
+    task_keys = [
+        (suite, tid) for suite in suites for tid in (range(10) if ids is None else ids)
+    ]
+    out = (
+        args.output_dir
+        or Path("eval_logs") / checkpoint.parent.name / checkpoint.name / args.task
+    ).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    lock = (out / '.evaluation.lock').open('a')
+    lock = (out / ".evaluation.lock").open("a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        raise RuntimeError('Another evaluator is using this output directory')
+        raise RuntimeError("Another evaluator is using this output directory")
     # Keep lock open for the lifetime of main.
-    task_dir = out / 'task_results'
+    task_dir = out / "task_results"
     task_dir.mkdir(exist_ok=True)
-    videos = out / 'videos'
+    videos = out / "videos"
     videos.mkdir(exist_ok=True)
-    from importlib.metadata import version, PackageNotFoundError
+    from importlib.metadata import PackageNotFoundError, version
+
     def installed_version(name):
         try:
             return version(name)
         except PackageNotFoundError:
             return None
-    manifest = {'schema': 1, 'checkpoint': str(checkpoint), 'checkpoint_sha256': checkpoint_digest(checkpoint),
-                'model_id': model_id, 'tasks': [list(k) for k in task_keys],
-                'episodes': args.episodes, 'start_seed': args.start_seed, 'max_videos': args.max_videos,
-                'control_mode': args.control_mode, 'quantization': 'none',
-                'device': device, 'soft_reset': args.soft_reset,
-                'n_action_steps': policy.config.n_action_steps,
-                'phase_lora_config': json.loads(json.dumps(asdict(phase_cfg))),
-                'seed_protocol': 'reset Python, NumPy and Torch RNG to start_seed per task',
-                'versions': {name: installed_version(name) for name in ('lerobot', 'torch', 'peft', 'transformers', 'hf-libero')}}
-    manifest_path = out / 'manifest.json'
+
+    manifest = {
+        "schema": 1,
+        "checkpoint": str(checkpoint),
+        "checkpoint_sha256": checkpoint_digest(checkpoint),
+        "model_id": model_id,
+        "tasks": [list(k) for k in task_keys],
+        "episodes": args.episodes,
+        "start_seed": args.start_seed,
+        "max_videos": args.max_videos,
+        "control_mode": args.control_mode,
+        "quantization": "none",
+        "device": device,
+        "soft_reset": args.soft_reset,
+        "n_action_steps": policy.config.n_action_steps,
+        "phase_lora_config": json.loads(json.dumps(asdict(phase_cfg))),
+        "seed_protocol": "reset Python, NumPy and Torch RNG to start_seed per task",
+        "versions": {
+            name: installed_version(name)
+            for name in ("lerobot", "torch", "peft", "transformers", "hf-libero")
+        },
+    }
+    manifest_path = out / "manifest.json"
     if manifest_path.exists():
         if json.loads(manifest_path.read_text()) != manifest:
-            raise RuntimeError('Resume settings/checkpoint differ; choose a new output directory')
+            raise RuntimeError(
+                "Resume settings/checkpoint differ; choose a new output directory"
+            )
     else:
-        if any(task_dir.glob('*.json')) or (out / 'eval_info.json').exists() or (out / 'evaluation_progress.json').exists():
-            raise RuntimeError('Existing results without manifest; choose a new output directory')
+        if (
+            any(task_dir.glob("*.json"))
+            or (out / "eval_info.json").exists()
+            or (out / "evaluation_progress.json").exists()
+        ):
+            raise RuntimeError(
+                "Existing results without manifest; choose a new output directory"
+            )
         atomic_json(manifest_path, manifest)
     completed = {}
     for suite, tid in task_keys:
-        path = task_dir / f'{suite}_{tid}.json'
+        path = task_dir / f"{suite}_{tid}.json"
         if path.exists():
             result = json.loads(path.read_text())
-            task = result['per_task'][0]
-            if (task['task_group'], task['task_id']) != (suite, tid) or len(result['per_task']) != 1 or result['overall']['n_episodes'] != args.episodes:
-                raise RuntimeError(f'Invalid saved task: {path}')
-            soft = result['soft_success']['tasks']
-            if len(soft) != 1 or (soft[0]['suite'], soft[0]['task_id']) != (suite, tid) or len(soft[0]['episodes']) != args.episodes:
-                raise RuntimeError(f'Invalid saved SSR task: {path}')
+            task = result["per_task"][0]
+            if (
+                (task["task_group"], task["task_id"]) != (suite, tid)
+                or len(result["per_task"]) != 1
+                or result["overall"]["n_episodes"] != args.episodes
+            ):
+                raise RuntimeError(f"Invalid saved task: {path}")
+            soft = result["soft_success"]["tasks"]
+            if (
+                len(soft) != 1
+                or (soft[0]["suite"], soft[0]["task_id"]) != (suite, tid)
+                or len(soft[0]["episodes"]) != args.episodes
+            ):
+                raise RuntimeError(f"Invalid saved SSR task: {path}")
             completed[(suite, tid)] = result
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
         signal.signal(sig, request_stop)
     info = save_progress(out, manifest, completed)
-    if info['complete']:
-        print('Evaluation already complete; no rollouts needed.')
+    if info["complete"]:
+        print("Evaluation already complete; no rollouts needed.")
         return
 
     for suite, tid in task_keys:
@@ -548,13 +609,17 @@ def main():
         if device == "cuda":
             torch.cuda.manual_seed_all(args.start_seed)
         policy.reset()
-        env_kwargs = dict(task=suite, task_ids=[tid], init_states=True, control_mode=args.control_mode)
+        env_kwargs = dict(
+            task=suite, task_ids=[tid], init_states=True, control_mode=args.control_mode
+        )
         if "hard_reset" in inspect.signature(LiberoEnvConfig).parameters:
             env_kwargs["hard_reset"] = not args.soft_reset
         elif args.soft_reset:
             raise RuntimeError("This LeRobot version does not expose hard_reset")
         env_cfg = LiberoEnvConfig(**env_kwargs)
-        env_pre, env_post = make_env_pre_post_processors(env_cfg=env_cfg, policy_cfg=policy.config)
+        env_pre, env_post = make_env_pre_post_processors(
+            env_cfg=env_cfg, policy_cfg=policy.config
+        )
         envs = make_env(env_cfg, n_envs=1, use_async_envs=False)
         monitors = {}
         try:
@@ -563,13 +628,22 @@ def main():
                 raise RuntimeError(f"Unexpected simulator tasks: {list(monitors)}")
             with torch.no_grad():
                 result = eval_policy_all(
-                    envs=envs, policy=policy, env_preprocessor=env_pre,
-                    env_postprocessor=env_post, preprocessor=pre, postprocessor=post,
-                    n_episodes=args.episodes, max_episodes_rendered=args.max_videos,
-                    videos_dir=videos, start_seed=args.start_seed)
+                    envs=envs,
+                    policy=policy,
+                    env_preprocessor=env_pre,
+                    env_postprocessor=env_post,
+                    preprocessor=pre,
+                    postprocessor=post,
+                    n_episodes=args.episodes,
+                    max_episodes_rendered=args.max_videos,
+                    videos_dir=videos,
+                    start_seed=args.start_seed,
+                )
             progress = summarize_progress(monitors, args.episodes)
             if abs(progress["pc_success"] - result["overall"]["pc_success"]) > 1e-5:
-                raise RuntimeError("SSR rollout success counts disagree with LeRobot SR")
+                raise RuntimeError(
+                    "SSR rollout success counts disagree with LeRobot SR"
+                )
             result["soft_success"] = progress
             result["overall"]["pc_ssr"] = progress["pc_ssr"]
             result["overall"]["pc_soft_success"] = progress["pc_ssr"]
@@ -585,12 +659,15 @@ def main():
             for tasks in envs.values():
                 for env in tasks.values():
                     env.close()
-    if info['complete']:
+    if info["complete"]:
         print(f"Overall SR: {info['overall']['pc_success']:.2f}%")
         print(f"Overall SSR: {info['overall']['pc_ssr']:.2f}%")
         print(f"Results: {out / 'eval_info.json'}")
     else:
-        print('Interrupted: completed tasks saved. Resubmit the same command to resume.', flush=True)
+        print(
+            "Interrupted: completed tasks saved. Resubmit the same command to resume.",
+            flush=True,
+        )
         raise SystemExit(75)
 
 

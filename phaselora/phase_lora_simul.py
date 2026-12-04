@@ -239,7 +239,7 @@ def install_progress(envs):
                     num_envs = len(sub_envs) if sub_envs else 0
             if num_envs != 1:
                 raise RuntimeError("SSR currently requires one synchronous environment")
-            # something breaks
+            # something
             monitors[(suite, task_id)] = GoalProgress(vec)
     return monitors
 

@@ -37,7 +37,7 @@ ACTION_METRIC_LOSS_INTERVAL = (
 MAX_NUM_WORKERS = 0
 ACTION_STEPS = 10
 
-LORA_R = 32
+LORA_R = 16
 LORA_ALPHA = 32
 LORA_DROPOUT = 0.05
 LEARNING_RATE = 1e-4
@@ -879,8 +879,8 @@ def evaluation_run(rank: int = 16):
 
 def main():
     # vary the rank
+    print("Training QLora of rank:", LORA_R)
     evaluation_run(rank=LORA_R)
-    # train_smolvla_old()
 
 
 if __name__ == "__main__":

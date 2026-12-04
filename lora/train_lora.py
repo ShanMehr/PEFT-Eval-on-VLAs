@@ -41,7 +41,7 @@ ACTION_STEPS = 10
 MAX_NUM_WORKERS = 0
 ACTION_CHUNK_SIZE = 50
 
-LORA_R = 32
+LORA_R = 16
 LORA_ALPHA = 32
 LORA_DROPOUT = 0.05
 LEARNING_RATE = 1e-4
@@ -831,6 +831,7 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
 
 def main():
     # vary the rank
+    print("Training Lora of rank:", LORA_R)
     evaluation_run(rank=LORA_R)
 
 

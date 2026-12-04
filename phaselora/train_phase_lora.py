@@ -6,6 +6,7 @@ import types
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+import shutil
 
 import numpy as np
 import torch
@@ -28,8 +29,10 @@ LORA_R = 16
 MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
 OUTPUT_DIR = Path(f"outputs/smolvla_phase_lora_{LORA_R}_libero")
-CKPT_PATH = OUTPUT_DIR / "checkpoint_final.pt"
-BEST_CKPT_PATH = OUTPUT_DIR / "checkpoint_best.pt"
+# CKPT_PATH = OUTPUT_DIR / "checkpoint_final.pt"
+# BEST_CKPT_PATH = OUTPUT_DIR / "checkpoint_best.pt"
+CKPT_DIR = OUTPUT_DIR / "checkpoint_final"
+BEST_CKPT_DIR = OUTPUT_DIR / "checkpoint_best"
 BATCH_SIZE = 10
 MAX_STEPS = 6000
 LEARNING_RATE = 1e-4
@@ -914,6 +917,32 @@ def compute_action_metrics(policy, batch, device_str):
         policy.train(was_training)
 
 
+def find_latest_checkpoint(output_dir: Path) -> Path | None:
+    """Returns most recent checkpoint dir"""
+    if not output_dir.is_dir():
+        return None
+
+    candidates = []
+    for path in output_dir.iterdir():
+        if not path.is_dir():
+            continue
+
+        if path.is_dir() and path.name.startswith("step_"):
+            try:
+                # cast underscore delimited string into integer
+                step_num = int(path.name.split("_", 1)[1])
+                if (path / "phase_lora.pt").exists() and (
+                    path / "training_state.pt"
+                ).exists():
+                    candidates.append((step_num, path))
+            except ValueError:
+                # not the one we are looking for
+                continue
+        if not candidates:
+            return None
+        return max(candidates)[2] if candidates else None
+
+
 @dataclass
 class Evaluation_Statistics:
     # Running Stats
@@ -1160,11 +1189,32 @@ def dump_stats(train_stats: Evaluation_Statistics, test_stats: Evaluation_Statis
 
 
 def save_phase_lora_checkpoint(
-    policy: nn.Module,
+    policy: SmolVLAPolicy,
     cfg: PhaseLoRAConfig,
-    path: str | Path,
+    preprocess,
+    postprocess,
+    save_dir: str | Path,
+    optimizer: torch.optim.Optimizer | None = None,
+    scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
+    opt_step: int = 0,
+    micro_step: int = 0,
+    best_val_loss: float = float("inf"),
+    training_stats: Evaluation_Statistics | None = None,
 ) -> None:
-    """Save all trainable PhaseLoRA weights (adapters and router)."""
+    """Save PhaseLoRA weights, processors, config, and training state."""
+    save_dir = Path(save_dir)
+    save_dir.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = save_dir.parent / f".{save_dir.name}.tmp"
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    # Save policy config and pre/post-processors
+    policy.config.save_pretrained(tmp_dir)
+    preprocess.save_pretrained(tmp_dir)
+    postprocess.save_pretrained(tmp_dir)
+
+    # Save trainable PhaseLoRA weights (adapters + gru router)
     trainable_keys = [
         name for name, param in policy.named_parameters() if param.requires_grad
     ]
@@ -1176,9 +1226,6 @@ def save_phase_lora_checkpoint(
         "state": tuple(policy.config.input_features["observation.state"].shape),
     }
 
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.parent / f".{path.name}.tmp"
     torch.save(
         {
             "config": asdict(cfg),
@@ -1186,9 +1233,34 @@ def save_phase_lora_checkpoint(
             "trainable_keys": trainable_keys,
             "state_dict": trainable_state,
         },
-        tmp_path,
+        tmp_dir / "phase_lora.pt",
     )
-    tmp_path.replace(path)
+
+    # 3. Save training state for resuming / analytics
+    if optimizer is not None:
+        training_state = {
+            "opt_step": opt_step,
+            "micro_step": micro_step,
+            "best_val_loss": best_val_loss,
+            "training_stats": asdict(training_stats)
+            if training_stats is not None
+            else None,
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict() if scheduler is not None else None,
+            "cpu_rng_state": torch.get_rng_state(),
+            "cuda_rng_state": torch.cuda.get_rng_state()
+            if torch.cuda.is_available()
+            else None,
+            "numpy_rng_state": np.random.get_state(),
+        }
+        torch.save(training_state, tmp_dir / "training_state.pt")
+
+    # 4. Atomic swap
+    if save_dir.exists():
+        shutil.rmtree(save_dir)
+    tmp_dir.rename(save_dir)
+
+    print(f"Saved PhaseLoRA checkpoint to {save_dir} (step {opt_step})", flush=True)
 
 
 def load_phase_lora_checkpoint(
@@ -1197,7 +1269,9 @@ def load_phase_lora_checkpoint(
     device: torch.device | None = None,
 ) -> PhaseLoRAConfig:
     """Restore feature shapes, inject PhaseLoRA if needed, and load all trained weights."""
-    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    path = Path(path)
+    weights_path = path / "phase_lora.pt" if path.is_dir() else path
+    ckpt = torch.load(weights_path, map_location="cpu", weights_only=True)
 
     raw_cfg = dict(ckpt["config"])
     for tuple_field in ("attn_targets", "mlp_targets", "gripper_indices"):
@@ -1266,7 +1340,9 @@ def train_smolvla(
     )
 
     # Preprocessor
-    train_preprocess, _postprocess = make_processors(policy, train_stats, device_str)
+    train_preprocess, train_postprocess = make_processors(
+        policy, train_stats, device_str
+    )
 
     # Training dataloader
     train_dataloader = DataLoader(
@@ -1424,21 +1500,44 @@ def train_smolvla(
                     if val_loss < best_val_loss:
                         best_val_loss = val_loss
                         save_phase_lora_checkpoint(
-                            policy, phase_lora_cfg, BEST_CKPT_PATH
+                            policy=policy,
+                            cfg=phase_lora_cfg,
+                            preprocess=train_preprocess,
+                            postprocess=train_postprocess,
+                            save_dir=BEST_CKPT_DIR,
+                            optimizer=optimizer,
+                            opt_step=opt_step,
+                            micro_step=micro_step,
+                            best_val_loss=best_val_loss,
+                            training_stats=training_stats,
                         )
 
                 if opt_step % SAVE_EVERY_STEPS == 0 and not _STOP_REQUESTED:
                     save_phase_lora_checkpoint(
-                        policy,
-                        phase_lora_cfg,
-                        OUTPUT_DIR / f"step_{opt_step}.pt",
+                        policy=policy,
+                        cfg=phase_lora_cfg,
+                        preprocess=train_preprocess,
+                        postprocess=train_postprocess,
+                        save_dir=OUTPUT_DIR / f"step_{opt_step}",
+                        optimizer=optimizer,
+                        opt_step=opt_step,
+                        micro_step=micro_step,
+                        best_val_loss=best_val_loss,
+                        training_stats=training_stats,
                     )
 
             if _STOP_REQUESTED:
                 save_phase_lora_checkpoint(
-                    policy,
-                    phase_lora_cfg,
-                    OUTPUT_DIR / f"step_{opt_step}.pt",
+                    policy=policy,
+                    cfg=phase_lora_cfg,
+                    preprocess=train_preprocess,
+                    postprocess=train_postprocess,
+                    save_dir=OUTPUT_DIR / f"step_{opt_step}",
+                    optimizer=optimizer,
+                    opt_step=opt_step,
+                    micro_step=micro_step,
+                    best_val_loss=best_val_loss,
+                    training_stats=training_stats,
                 )
                 training_stats.total_steps = opt_step
                 if training_stats.flow_matching_losses:
@@ -1452,7 +1551,18 @@ def train_smolvla(
                 break
 
     # Save final checkpoint
-    save_phase_lora_checkpoint(policy, phase_lora_cfg, CKPT_PATH)
+    save_phase_lora_checkpoint(
+        policy=policy,
+        cfg=phase_lora_cfg,
+        preprocess=train_preprocess,
+        postprocess=train_postprocess,
+        save_dir=OUTPUT_DIR / f"step_{opt_step}",
+        optimizer=optimizer,
+        opt_step=opt_step,
+        micro_step=micro_step,
+        best_val_loss=best_val_loss,
+        training_stats=training_stats,
+    )
 
     training_stats.total_steps = opt_step
     training_stats.avg_loss = float(np.mean(training_stats.flow_matching_losses))
@@ -1549,8 +1659,8 @@ def evaluation_run(rank: int = 16):
     # Test best validation checkpoint
 
     if not _STOP_REQUESTED:
-        if BEST_CKPT_PATH.exists():
-            load_phase_lora_checkpoint(smolvla, BEST_CKPT_PATH, device=DEVICE)
+        if BEST_CKPT_DIR.exists():
+            load_phase_lora_checkpoint(smolvla, BEST_CKPT_DIR, device=DEVICE)
         # Test trained policy
         test_statistics: Evaluation_Statistics = test_smolvla(
             policy=smolvla,

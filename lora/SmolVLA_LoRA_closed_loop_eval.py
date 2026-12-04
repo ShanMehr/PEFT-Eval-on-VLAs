@@ -80,6 +80,121 @@ def inspect_training_state(policy, checkpoint, torch, adapter_only):
         print('Explicit adapter-only evaluation; assuming all other weights were frozen.')
 
 
+
+class GoalProgress:
+    """Record final-state goal satisfaction, before any simulator autoreset."""
+
+    def __init__(self, env):
+        self.env = env
+        self.episodes = []
+        self.last = None
+        self.domain = None
+        self.original = None
+        self.had_override = False
+        self.override = None
+        self.reset_original = env.reset
+        self.step_original = env.step
+        env.reset = self.reset
+        env.step = self.step
+
+    def attach(self):
+        # LeRobot LiberoEnv -> LIBERO OffScreenRenderEnv -> BDDL domain.
+        domain = self.env.unwrapped._env.env
+        if domain is self.domain:
+            return
+        self.detach()
+        self.domain = domain
+        self.original = domain.step
+        self.had_override = 'step' in vars(domain)
+        self.override = vars(domain).get('step')
+
+        def capture(action):
+            result = self.original(action)
+            goals = domain.parsed_problem['goal_state']
+            if not goals:
+                raise RuntimeError('SSR requires nonempty conjunctive BDDL goals')
+            satisfied = [bool(domain._eval_predicate(goal)) for goal in goals]
+            if self.last is None:
+                self.last = {'goals': [list(goal) for goal in goals],
+                         'satisfied': satisfied, 'score': sum(satisfied) / len(goals)}
+            return result
+
+        domain.step = capture
+
+    def detach(self):
+        if self.domain is not None:
+            if self.had_override:
+                self.domain.step = self.override
+            else:
+                del self.domain.step
+            self.domain = None
+
+    def reset(self, *args, **kwargs):
+        result = self.reset_original(*args, **kwargs)
+        self.attach()
+        return result
+
+    def step(self, action):
+        self.attach()
+        self.last = None
+        result = self.step_original(action)
+        if self.last is None:
+            raise RuntimeError('SSR hook did not observe a simulator action')
+        # One synchronous environment and one rollout per eval batch.
+        # Keep the final action even when LeRobot stops at its own step limit.
+        self.active = self.last.copy()
+        self.active['success'] = bool(result[4]['is_success'])
+        if self.active['success'] != all(self.active['satisfied']):
+            raise RuntimeError('LIBERO success disagrees with BDDL goal conjunction')
+        return result
+
+    def finish(self):
+        if getattr(self, 'active', None) is not None:
+            self.episodes.append(self.active)
+            self.active = None
+
+    def close(self):
+        self.detach()
+        self.env.reset = self.reset_original
+        self.env.step = self.step_original
+
+
+def install_progress(envs):
+    monitors = {}
+    for suite, tasks in envs.items():
+        for task_id, vec in tasks.items():
+            if len(vec.envs) != 1:
+                raise RuntimeError('SSR currently requires one synchronous environment')
+            monitor = GoalProgress(vec.envs[0])
+            # Vector resets mark rollout boundaries; internal LIBERO resets do not.
+            original_reset = vec.reset
+            def reset(*args, _original=original_reset, _monitor=monitor, **kwargs):
+                _monitor.finish()
+                return _original(*args, **kwargs)
+            vec.reset = reset
+            monitors[(suite, task_id)] = monitor
+    return monitors
+
+
+def summarize_progress(monitors, expected):
+    tasks = []
+    for (suite, task_id), monitor in monitors.items():
+        monitor.finish()
+        episodes = monitor.episodes
+        if len(episodes) != expected:
+            raise RuntimeError(f'{suite}/{task_id}: captured {len(episodes)} episodes, expected {expected}')
+        tasks.append({'suite': suite, 'task_id': task_id, 'n_episodes': len(episodes),
+                      'pc_ssr': 100 * sum(e['score'] for e in episodes) / len(episodes),
+                      'episodes': episodes})
+    all_episodes = [e for task in tasks for e in task['episodes']]
+    if not all_episodes:
+        raise RuntimeError('No SSR episodes captured')
+    return {'definition': 'final-state fraction of satisfied conjunctive BDDL goal predicates',
+            'pc_ssr': 100 * sum(e['score'] for e in all_episodes) / len(all_episodes),
+            'pc_success': 100 * sum(e['success'] for e in all_episodes) / len(all_episodes),
+            'n_episodes': len(all_episodes), 'tasks': tasks}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--checkpoint', required=True, type=Path)
@@ -150,13 +265,21 @@ def main():
     videos = out / 'videos'
     videos.mkdir(exist_ok=True)
     envs = make_env(env_cfg, n_envs=1, use_async_envs=False)
+    monitors = install_progress(envs)
     try:
         with torch.no_grad():
             info = eval_policy_all(envs=envs, policy=policy, env_preprocessor=env_pre,
                                    env_postprocessor=env_post, preprocessor=pre, postprocessor=post,
                                    n_episodes=args.episodes, max_episodes_rendered=args.max_videos,
                                    videos_dir=videos, start_seed=args.start_seed)
+        progress = summarize_progress(monitors, args.episodes)
+        if abs(progress['pc_success'] - info['overall']['pc_success']) > 1e-5:
+            raise RuntimeError('SSR rollout success counts disagree with LeRobot SR')
+        info['soft_success'] = progress
+        info['overall']['pc_ssr'] = progress['pc_ssr']
     finally:
+        for monitor in monitors.values():
+            monitor.close()
         for tasks in envs.values():
             for env in tasks.values():
                 env.close()
@@ -173,6 +296,7 @@ def main():
         json.dump(info, f, indent=2, default=encode)
     print(json.dumps(info['overall'], indent=2, default=encode))
     print(f"Overall SR: {info['overall']['pc_success']:.2f}%")
+    print(f"Overall SSR: {info['overall']['pc_ssr']:.2f}%")
     print(f'Results: {out / "eval_info.json"}')
 
 

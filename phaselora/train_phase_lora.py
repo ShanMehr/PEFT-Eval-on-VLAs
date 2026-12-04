@@ -1,12 +1,12 @@
 import inspect
 import json
 import os
+import shutil
 import signal
 import types
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-import shutil
 
 import numpy as np
 import torch
@@ -38,7 +38,7 @@ MAX_STEPS = 6000
 LEARNING_RATE = 1e-4
 SPLIT_SEED = 43
 GRAD_ACCUM_STEPS = 4
-SAVE_EVERY_STEPS = 500
+SAVE_EVERY_STEPS = 50
 LOG_EVERY_STEPS = 20
 VALIDATION_LOSS_INTERVAL = 2000  # how often to run validation
 ACTION_METRIC_LOSS_INTERVAL = (
@@ -1229,6 +1229,7 @@ def save_phase_lora_checkpoint(
 
     torch.save(
         {
+            "base_model_id": MODEL_ID,
             "config": asdict(cfg),
             "io_shapes": io_shapes,
             "trainable_keys": trainable_keys,

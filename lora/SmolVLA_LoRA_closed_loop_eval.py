@@ -7,17 +7,6 @@ import platform
 import random
 from pathlib import Path
 
-import numpy as np
-import torch
-from lerobot.envs.configs import LiberoEnv
-from lerobot.envs.factory import make_env, make_env_pre_post_processors
-from lerobot.policies.factory import make_pre_post_processors
-from lerobot.policies.smolvla.configuration_smolvla import SmolVLAConfig
-from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
-from lerobot.scripts.lerobot_eval import eval_policy_all
-from peft import PeftModel
-
-
 if platform.system() != "Darwin":
     os.environ.setdefault("MUJOCO_GL", "egl")
 
@@ -290,6 +279,7 @@ def main():
     except ValueError:
         p.error("task-ids must be all or unique comma-separated IDs 0 through 9")
     checkpoint = resolve_checkpoint(args.checkpoint)
+
     device = args.device
     if device == "auto":
         device = (
@@ -393,22 +383,6 @@ def main():
     print(f"Overall SSR: {info['overall']['pc_ssr']:.2f}%")
     print(f"Results: {out / 'eval_info.json'}")
 
-
-if __name__ == "__main__":
-    main()
-
-if platform.system() != "Darwin":
-    os.environ.setdefault("MUJOCO_GL", "egl")
-
-BASE_MODEL = "HuggingFaceVLA/smolvla_libero"
-REQUIRED = (
-    "config.json",
-    "policy_preprocessor.json",
-    "policy_postprocessor.json",
-    "policy_preprocessor_step_5_normalizer_processor.safetensors",
-    "policy_postprocessor_step_1_unnormalizer_processor.safetensors",
-    "lora_adapter/adapter_config.json",
-)
 
 if __name__ == "__main__":
     main()

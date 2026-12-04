@@ -940,7 +940,10 @@ def find_latest_checkpoint(output_dir: Path) -> Path | None:
                 continue
         if not candidates:
             return None
-        return max(candidates)[2] if candidates else None
+
+        candidate_rankings = max(candidates, key=lambda x: x[0])
+        recent_candidate_step_number: int = candidate_rankings[1]
+        return recent_candidate_step_number
 
 
 @dataclass
@@ -1158,9 +1161,6 @@ def test_smolvla(
                 f"MAE: {action_mae:.6f}",
                 flush=True,
             )
-            # ######## NOTE PLEASE REMOVE THIS TO PROCEED WITH TRIANING
-            # if batch_index == 10:
-            #     break
 
     if not total_samples:
         raise RuntimeError("Empty test dataset")

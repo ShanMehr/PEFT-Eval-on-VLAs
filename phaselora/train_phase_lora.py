@@ -27,18 +27,23 @@ DEVICE = torch.device(
 LORA_R = 16
 MODEL_ID = "HuggingFaceVLA/smolvla_libero"
 DATASET_ID = "lerobot/libero"
-OUTPUT_DIR = Path(f"outputs/smolvla_phase_{LORA_R}_lora_libero")
+OUTPUT_DIR = Path(f"outputs/smolvla_phase_lora_{LORA_R}_libero")
 CKPT_PATH = OUTPUT_DIR / "checkpoint_final.pt"
 BEST_CKPT_PATH = OUTPUT_DIR / "checkpoint_best.pt"
-BATCH_SIZE = 2
-MAX_STEPS = 100
+BATCH_SIZE = 10
+MAX_STEPS = 6000
 LEARNING_RATE = 1e-4
 SPLIT_SEED = 43
-VAL_EVERY_STEPS = 100
-SAVE_EVERY_STEPS = 100
+GRAD_ACCUM_STEPS = 4
+VAL_EVERY_STEPS = 2000
+SAVE_EVERY_STEPS = 500
 LOG_EVERY_STEPS = 20
+VALIDATION_LOSS_INTERVAL = 2000  # how often to run validation
+ACTION_METRIC_LOSS_INTERVAL = (
+    250  # how often to log action chunk loss against ground truth
+)
 NUM_WORKERS = 0  # safe default for local and HPC runs
-
+ACTION_CHUNK_SIZE = 50
 _STOP_REQUESTED = False
 
 
@@ -1296,7 +1301,7 @@ def train_smolvla(
         raise RuntimeError("Empty training loader")
     if DEVICE.type == "cuda":
         torch.cuda.reset_peak_memory_stats(DEVICE)
-
+    action_steps = 0
     while opt_step < MAX_STEPS and not _STOP_REQUESTED:
         for raw_batch in train_dataloader:
             # Weak supervision targets
@@ -1372,8 +1377,28 @@ def train_smolvla(
                     f"Step {opt_step}/{MAX_STEPS}: FM={flow_matching_loss:.4f}, router={router_loss:.4f}",
                     flush=True,
                 )
+
+            if opt_step % ACTION_METRIC_LOSS_INTERVAL == 0:
+                """
+                    Compare gt with actions taken
+                    we only compare flow matching expert
+                    we pause executino and run inference on a batch once in a while
+                """
+                action_mse, action_mae = compute_action_metrics(policy, batch)
+
+                # append losses to list of losses
+                training_stats.action_mae_losses.append(action_mae)
+                training_stats.action_mse_losses.append(action_mse)
+                action_steps += 1
+                training_stats.action_metric_count = action_steps
+
+                print(
+                    f"Action MSE: {action_mse:.6f} | Action MAE: {action_mae:.6f}",
+                    flush=True,
+                )
+
             # Periodic validation
-            if opt_step % VAL_EVERY_STEPS == 0 or opt_step == MAX_STEPS:
+            if opt_step % VALIDATION_LOSS_INTERVAL == 0 or opt_step == MAX_STEPS:
                 val_loss = validate_smolvla(
                     policy,
                     val_episodes,

@@ -581,7 +581,7 @@ def train_smolvla(
                     )
 
                 # Store hte validation_loss for every 1000 steps
-                if opt_step % VALIDATION_LOSS_INTERVAL == 0:
+                if opt_step % VALIDATION_LOSS_INTERVAL == 0 or opt_step == MAX_STEPS:
                     val_average_loss = validate_smolvla(
                         policy,
                         val_episodes,

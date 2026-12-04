@@ -14,6 +14,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .ipynb_checkpoints/*
+**/.ipynb_checkpoints/
+**.pytest_cache/
+
 
 # Build artifacts
 build/

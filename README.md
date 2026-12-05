@@ -41,6 +41,9 @@ For Nvidia based systems, you can run the following command to test that the pro
 # Alternatively, use the mamba environment provided at:
 ```bash
 environment.yml
+
+NOTE:
+the project was intended to be compiled with pixi package manager
 ```
 
 ## Testing Instructions

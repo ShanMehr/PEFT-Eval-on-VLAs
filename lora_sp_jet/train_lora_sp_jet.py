@@ -24,7 +24,7 @@ from torch.utils.data.distributed import DistributedSampler
 
 from tqdm import tqdm
 
-lora_sp_root = Path("/home/jet/UCDavis/ECS_271/LoRA-SP")
+lora_sp_root = Path("LoRA-SP")
 if str(lora_sp_root) not in sys.path:
     sys.path.insert(0, str(lora_sp_root))
 

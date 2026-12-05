@@ -1,0 +1,28 @@
+name: cuda
+channels:
+- conda-forge
+- nodefaults
+dependencies:
+- ruff >=0.17.5,<0.18
+- zlib-ng >=2.3.3,<3
+- pillow >=13.0.0,<14
+- python 3.12.*
+- ipykernel >=6,<8
+- jupyterlab >=4,<5
+- numpy >=1.26,<2.3
+- pandas >=2,<3
+- matplotlib >=3.8,<4
+- ipywidgets >=8.1,<9
+- pixi-kernel >=0.7,<0.8
+- pip >=26.2.2,<27
+- datetime >=6.0,<7
+- ffmpeg >=7,<=8
+- pip
+- pip:
+  - torch>=2.15.0, <3
+  - lerobot[smolvladatasetlibero] @ git+https://github.com/huggingface/lerobot.git@main
+  - piper-sdk>=0.6.2, <0.7
+  - pyrealsense2>=2.59.2.11152, <3
+  - imageio>=2.38.2, <3
+  - bitsandbytes>=0.50.2, <0.51
+  - peft>=0.21.2, <0.22

@@ -1,5 +1,8 @@
 # PEFT Evaluation
 
+#Authors
+Ishan Meher, Param Desai, JetLin 
+
 # Instructions Please Install the pixi conda package manager
 
 **Link: [Pixi Documentation](https://pixi.prefix.dev/latest/installation/)**

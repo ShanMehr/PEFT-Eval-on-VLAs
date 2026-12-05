@@ -50,6 +50,8 @@ train_lorasp = "python3 -m peft_lora_sp_smolvla."
 lora_simul = "python3 -m lora.SmolVLA_LoRA_closed_loop_eval"
 lora_simul_pixi = "python3 -m lora.lora_simul_pixi"
 phase_lora_simul = "python3 -m phaselora.phase_lora_simul"
+qlora_simul_pixi = "python3 -m qlora.qlora_simul_pixi"
+
 
 # --- CUDA Feature ---
 [feature.cuda]

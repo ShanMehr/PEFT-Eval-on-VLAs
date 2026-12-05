@@ -11,7 +11,21 @@ import platform
 import random
 import signal
 import tempfile
+from importlib.metadata import version
 from pathlib import Path
+
+import bitsandbytes as bnb
+import numpy as np
+import torch
+from lerobot.configs.policies import PreTrainedConfig
+from lerobot.envs.configs import LiberoEnvConfig
+from lerobot.envs.factory import make_env, make_env_pre_post_processors
+from lerobot.policies.factory import make_pre_post_processors
+from lerobot.policies.smolvla.configuration_smolvla import SmolVLAConfig
+from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+from lerobot.scripts.lerobot_eval import eval_policy_all
+from peft import PeftModel
+from torch import nn
 
 if platform.system() != "Darwin":
     os.environ.setdefault("MUJOCO_GL", "egl")
@@ -70,8 +84,6 @@ TRAINABLE_HEAD_PREFIXES = (
 
 
 def replace_linear_with_4bit(module, skip_prefixes, prefix=""):
-    import bitsandbytes as bnb
-    from torch import nn
 
     count = 0
     for name, child in list(module.named_children()):
@@ -415,17 +427,6 @@ def main():
     except ValueError:
         p.error("task-ids must be all or unique comma-separated IDs 0 through 9")
     checkpoint = resolve_checkpoint(args.checkpoint)
-    import bitsandbytes as bnb
-    import numpy as np
-    import torch
-    from lerobot.configs.policies import PreTrainedConfig
-    from lerobot.envs.configs import LiberoEnvConfig
-    from lerobot.envs.factory import make_env, make_env_pre_post_processors
-    from lerobot.policies.factory import make_pre_post_processors
-    from lerobot.policies.smolvla.configuration_smolvla import SmolVLAConfig
-    from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
-    from lerobot.scripts.lerobot_eval import eval_policy_all
-    from peft import PeftModel
 
     cfg = PreTrainedConfig.from_pretrained(str(checkpoint))
     if not isinstance(cfg, SmolVLAConfig):
@@ -464,7 +465,6 @@ def main():
     task_dir.mkdir(exist_ok=True)
     videos = out / "videos"
     videos.mkdir(exist_ok=True)
-    from importlib.metadata import version
 
     manifest = {
         "schema": 2,

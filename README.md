@@ -1,6 +1,6 @@
 # PEFT Evaluation
 
-**Authors:** Ishan Meher, Param Desai, JetLin
+**Authors:** Ishan Meher, Param Desai, Jet Lin
 
 # Instructions Please Install the pixi conda package manager
 
